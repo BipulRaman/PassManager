@@ -47,11 +47,15 @@ class PassManagerApp : Application() {
         scope.launch { CredentialExchange.withdrawIfExpired(this@PassManagerApp) }
     }
 
-    /** The vault was just unlocked: the password reminder restarts (if the password was typed), and old Trash goes. */
+    /**
+     * The vault was just unlocked: the password reminder restarts (if the password was typed), logins
+     * combining a password, 2FA code or passkeys (from older versions) are split, and old Trash goes.
+     */
     fun unlocked(withPassword: Boolean) {
         if (withPassword) reminder.passwordUsed()
         scope.launch {
             try {
+                vault.separateCredentials()
                 vault.purgeTrash()
             } catch (e: VaultLockedException) {
                 // Locked again already.

@@ -101,7 +101,7 @@ private fun OpenVault(app: PassManagerApp, state: VaultState.Open, prefs: Prefer
             holder.SaveableStateProvider(screen.key) {
                 when (screen) {
                     Screen.Home -> HomeScreen(state, prefs)
-                    is Screen.Details -> ItemScreen(state.find(screen.id))
+                    is Screen.Details -> ItemScreen(state.find(screen.id), state.active)
                     is Screen.Edit -> EditScreen(screen, state)
                     Screen.Trash -> TrashScreen(state)
                     Screen.Backup -> BackupScreen()

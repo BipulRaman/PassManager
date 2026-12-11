@@ -380,36 +380,6 @@ object WebAuthn {
         .sortedWith(compareByDescending<Pair<Item, Passkey>> { it.second.lastUsed }.thenByDescending { it.second.created })
         .toList()
 
-    /** Active logins that belong to [rpId], with matching username first (to attach a new passkey to). */
-    fun findMatchingLogins(
-        items: List<Item>,
-        rpId: String,
-        userName: String,
-        suffixes: PublicSuffixes,
-    ): List<Item> {
-        val targetHost = Domains.toAscii(rpId.trim().lowercase())
-        return items.asSequence()
-            .filter { !it.inTrash && it.type == ItemType.LOGIN }
-            .mapNotNull { item ->
-                val domainScore = item.login.uris.maxOfOrNull { uri ->
-                    val host = Domains.hostOf(uri) ?: return@maxOfOrNull 0
-                    when {
-                        host == targetHost -> 2
-                        suffixes.sameSite(host, targetHost) -> 1
-                        else -> 0
-                    }
-                } ?: 0
-                val pkScore = if (item.login.passkeys.any { it.rpId.equals(targetHost, ignoreCase = true) }) 2 else 0
-                val score = maxOf(domainScore, pkScore)
-                if (score == 0) return@mapNotNull null
-                val userBonus = if (userName.isNotBlank() && item.login.username.equals(userName, ignoreCase = true)) 10 else 0
-                item to (score + userBonus)
-            }
-            .sortedWith(compareByDescending<Pair<Item, Int>> { it.second }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.first.name })
-            .map { it.first }
-            .toList()
-    }
-
     internal fun buildCreateAuthenticatorData(rpId: String, credId: ByteArray, cosePublicKey: ByteArray): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(PasskeyCrypto.sha256(rpId.toByteArray(Charsets.UTF_8)))

@@ -28,9 +28,12 @@ sealed interface Screen {
         override val key get() = "item/$id"
     }
 
-    /** [id] null: a new item of [type] (in [folder]). */
-    data class Edit(val id: String?, val type: ItemType, val folder: String = "", val startTotp: Boolean = false) : Screen {
-        override val key get() = "edit/${id ?: "new-" + type.key}"
+    /**
+     * [id] null: a new item of [type] (in [folder]). [startTotp]: a new 2FA entry, its scanner open;
+     * [from]: the entry it's for (its name, account and websites are filled in).
+     */
+    data class Edit(val id: String?, val type: ItemType, val folder: String = "", val startTotp: Boolean = false, val from: String? = null) : Screen {
+        override val key get() = "edit/${id ?: ("new-" + type.key + (if (startTotp) "-totp" else "") + (from?.let { "-$it" } ?: ""))}"
     }
 
     data object Trash : Screen {

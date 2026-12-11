@@ -91,6 +91,7 @@ import `in`.bipul.passman.ui.transfer.TransferDialogs
 import `in`.bipul.passman.ui.transfer.rememberTransfer
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
+import `in`.bipul.passman.vault.LoginKind
 import `in`.bipul.passman.vault.VaultState
 import java.text.Normalizer
 
@@ -148,7 +149,6 @@ fun HomeScreen(state: VaultState.Open, prefs: Preferences) {
                 )
                 Tab.AUTHENTICATOR -> AuthenticatorTab(
                     state = state,
-                    prefs = prefs,
                     transfer = transfer,
                     openAddSignal = add2faSignal,
                     onAddSignalHandled = { add2faSignal = 0 },
@@ -164,7 +164,7 @@ fun HomeScreen(state: VaultState.Open, prefs: Preferences) {
             Text(stringResource(R.string.new_item), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, bottom = 8.dp))
             for (type in ItemType.entries) {
                 ListItem(
-                    headlineContent = { Text(typeName(type)) },
+                    headlineContent = { Text(if (type == ItemType.LOGIN) stringResource(R.string.kind_password) else typeName(type)) },
                     supportingContent = { Text(stringResource(typeHint(type))) },
                     leadingContent = { Tile(Depth.typeColor(type), 40.dp) { PassIcon(typeIcon(type), null, Modifier.size(22.dp), tint = Color.White) } },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -558,7 +558,7 @@ fun search(items: List<Item>, query: String, filter: Filter, folder: String): Li
             when (filter) {
                 Filter.ALL -> true
                 Filter.FAVORITES -> it.favorite
-                Filter.LOGINS -> it.type == ItemType.LOGIN
+                Filter.LOGINS -> it.type == ItemType.LOGIN && it.kind == LoginKind.PASSWORD
                 Filter.PASSKEYS -> it.type == ItemType.LOGIN && it.login.passkeys.isNotEmpty()
                 Filter.TOTP -> it.type == ItemType.LOGIN && it.login.totp.isNotBlank() && Totp.parse(it.login.totp) != null
                 Filter.NOTES -> it.type == ItemType.NOTE

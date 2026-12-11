@@ -72,6 +72,8 @@ import `in`.bipul.passman.ui.components.PasswordField
 import `in`.bipul.passman.ui.components.SectionTitle
 import `in`.bipul.passman.ui.components.StrengthMeterBar
 import `in`.bipul.passman.ui.components.Tile
+import `in`.bipul.passman.ui.components.kindIcon
+import `in`.bipul.passman.ui.components.kindName
 import `in`.bipul.passman.ui.components.typeIcon
 import `in`.bipul.passman.ui.components.typeName
 import `in`.bipul.passman.ui.generator.GeneratorPanel
@@ -83,20 +85,28 @@ import `in`.bipul.passman.vault.Identity
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
 import `in`.bipul.passman.vault.Login
+import `in`.bipul.passman.vault.LoginKind
 import `in`.bipul.passman.vault.VaultState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** What's being edited. Kept in memory only: never in the activity's saved state, which Android may write out. */
+/**
+ * What's being edited. Kept in memory only: never in the activity's saved state, which Android may write out.
+ * A login is edited as what it holds ([kind]): a password, a 2FA code or a passkey, never more than one.
+ * A new one is a password login, or (with [newTotp]) a 2FA entry, filled in from [template]'s account.
+ */
 @Stable
-class EditState(val original: Item?, val type: ItemType, folder: String) {
-    var name by mutableStateOf(original?.name.orEmpty())
-    var folder by mutableStateOf(original?.folder ?: folder)
+class EditState(val original: Item?, val type: ItemType, folder: String, template: Item? = null, newTotp: Boolean = false) {
+    val kind: LoginKind = original?.kind ?: if (newTotp) LoginKind.TOTP else LoginKind.PASSWORD
+    var name by mutableStateOf(original?.name ?: template?.name.orEmpty())
+    var folder by mutableStateOf(original?.folder ?: template?.folder ?: folder)
     var notes by mutableStateOf(original?.notes.orEmpty())
     var favorite by mutableStateOf(original?.favorite ?: false)
-    var login by mutableStateOf(original?.login ?: Login())
-    val uris = mutableStateListOf<String>().apply { addAll(original?.login?.uris?.ifEmpty { listOf("") } ?: listOf("")) }
+    var login by mutableStateOf(original?.login ?: Login(username = template?.login?.username.orEmpty()))
+    val uris = mutableStateListOf<String>().apply {
+        addAll((original ?: template)?.login?.uris?.ifEmpty { listOf("") } ?: listOf(""))
+    }
     var card by mutableStateOf(original?.card ?: Card())
     var identity by mutableStateOf(original?.identity ?: Identity())
     val fields = mutableStateListOf<CustomField>().apply { addAll(original?.fields.orEmpty()) }
@@ -120,7 +130,11 @@ class EditState(val original: Item?, val type: ItemType, folder: String) {
             notes = notes,
             favorite = favorite,
             fields = fields.filter { it.name.isNotBlank() || it.value.isNotBlank() },
-            login = login.copy(username = login.username.trim(), uris = cleanUris, totp = login.totp.trim()),
+            login = when (kind) {
+                LoginKind.PASSWORD -> login.copy(totp = "", passkeys = emptyList())
+                LoginKind.TOTP -> login.copy(password = "", history = emptyList(), passkeys = emptyList(), totp = login.totp.trim())
+                LoginKind.PASSKEY -> login.copy(password = "", history = emptyList(), totp = "")
+            }.copy(username = login.username.trim(), uris = cleanUris),
             card = card,
             identity = identity,
         ).normalized()
@@ -150,7 +164,9 @@ class EditState(val original: Item?, val type: ItemType, folder: String) {
 fun EditScreen(screen: Screen.Edit, state: VaultState.Open) {
     val app = LocalAppState.current
     val original = remember(screen.key) { screen.id?.let(state::find) }
-    val edit = remember(screen.key) { EditState(original, screen.type, screen.folder) }
+    val template = remember(screen.key) { screen.from?.let(state::find) }
+    val edit = remember(screen.key) { EditState(original, screen.type, screen.folder, template, newTotp = screen.startTotp) }
+    val what = kindName(screen.type, edit.kind)
     var askDiscard by remember { mutableStateOf(false) }
     val untitled = stringResource(R.string.untitled)
     val close: () -> Unit = {
@@ -168,7 +184,7 @@ fun EditScreen(screen: Screen.Edit, state: VaultState.Open) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(if (original == null) R.string.new_type else R.string.edit_type, typeName(screen.type).lowercase())) },
+                title = { Text(stringResource(if (original == null) R.string.new_type else R.string.edit_type, what.replaceFirstChar { it.lowercaseChar() })) },
                 navigationIcon = { IconButton(onClick = close) { PassIcon(R.drawable.ic_close, stringResource(R.string.cd_close)) } },
                 actions = { TextButton(onClick = save) { Text(stringResource(R.string.save)) } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -186,9 +202,10 @@ fun EditScreen(screen: Screen.Edit, state: VaultState.Open) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Tile(Depth.typeColor(screen.type), 52.dp) { PassIcon(typeIcon(screen.type), null, Modifier.size(28.dp), tint = Color.White) }
+                val icon = if (screen.type == ItemType.LOGIN) kindIcon(edit.kind) else typeIcon(screen.type)
+                Tile(Depth.typeColor(screen.type), 52.dp) { PassIcon(icon, null, Modifier.size(28.dp), tint = Color.White) }
                 Spacer(Modifier.width(16.dp))
-                Text(edit.name.ifBlank { typeName(screen.type) }, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 2)
+                Text(edit.name.ifBlank { what }, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 2)
                 IconButton(onClick = { edit.favorite = !edit.favorite }) {
                     PassIcon(
                         if (edit.favorite) R.drawable.ic_star_filled else R.drawable.ic_star,
@@ -200,7 +217,7 @@ fun EditScreen(screen: Screen.Edit, state: VaultState.Open) {
             TextInput(edit.name, { edit.name = it }, stringResource(R.string.name), capitalize = true)
             FolderInput(edit.folder, state.folders) { edit.folder = it }
             when (screen.type) {
-                ItemType.LOGIN -> LoginEditor(edit, startTotp = screen.startTotp)
+                ItemType.LOGIN -> LoginEditor(edit, startTotp = screen.startTotp && original == null)
                 ItemType.CARD -> CardEditor(edit)
                 ItemType.IDENTITY -> IdentityEditor(edit)
                 ItemType.NOTE -> Unit
@@ -317,8 +334,13 @@ private fun LoginEditor(edit: EditState, startTotp: Boolean = false) {
         }
     }
 
-    TextInput(edit.login.username, { edit.login = edit.login.copy(username = it) }, stringResource(R.string.username), keyboardType = KeyboardType.Email)
-    Column {
+    TextInput(
+        edit.login.username,
+        { edit.login = edit.login.copy(username = it) },
+        stringResource(if (edit.kind == LoginKind.TOTP) R.string.auth_account_optional else R.string.username),
+        keyboardType = KeyboardType.Email,
+    )
+    if (edit.kind == LoginKind.PASSWORD) Column {
         PasswordField(
             value = edit.login.password,
             onValueChange = { edit.login = edit.login.copy(password = it) },
@@ -334,9 +356,11 @@ private fun LoginEditor(edit: EditState, startTotp: Boolean = false) {
         }
     }
 
-    // Two-factor authentication.
+    // A 2FA entry's code (passwords and passkeys never hold one).
     val otp = remember(edit.login.totp) { Totp.parse(edit.login.totp) }
-    if (edit.login.totp.isBlank()) {
+    if (edit.kind != LoginKind.TOTP) {
+        // Nothing: only 2FA entries show the 2FA key.
+    } else if (edit.login.totp.isBlank()) {
         OutlinedButton(onClick = { totpSheet = true }, modifier = Modifier.fillMaxWidth()) {
             PassIcon(R.drawable.ic_timer, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
@@ -357,7 +381,7 @@ private fun LoginEditor(edit: EditState, startTotp: Boolean = false) {
         }
     }
 
-    if (edit.login.passkeys.isNotEmpty()) {
+    if (edit.kind == LoginKind.PASSKEY && edit.login.passkeys.isNotEmpty()) {
         SectionTitle(stringResource(R.string.passkeys), Modifier.padding(top = 4.dp))
         FieldCard {
             edit.login.passkeys.forEach { pk ->
@@ -374,13 +398,7 @@ private fun LoginEditor(edit: EditState, startTotp: Boolean = false) {
                             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    IconButton(onClick = {
-                        edit.login = edit.login.copy(
-                            passkeys = edit.login.passkeys.filterNot { it.credentialId == pk.credentialId },
-                        )
-                    }) {
-                        PassIcon(R.drawable.ic_delete, stringResource(R.string.remove))
-                    }
+
                 }
             }
         }

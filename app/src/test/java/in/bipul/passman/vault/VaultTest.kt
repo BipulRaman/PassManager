@@ -163,6 +163,24 @@ class VaultTest {
     }
 
     @Test
+    fun `a login combining a password, 2FA code and passkey is always stored as separate entries`() = runBlocking {
+        val vault = newVault()
+        vault.create("master-pass")
+        val pk = Passkey(credentialId = "Y3JlZC0x", rpId = "github.com", userHandle = "dTE", userName = "alice", privateKey = "a2V5")
+        vault.save(Item(id = "gh", type = ItemType.LOGIN, name = "GitHub", notes = "n", login = Login("alice", "pw", listOf("https://github.com"), totp = "JBSWY3DPEHPK3PXP", passkeys = listOf(pk))))
+        val items = (vault.current as VaultState.Open).contents.items
+        assertEquals(listOf(LoginKind.PASSWORD, LoginKind.TOTP, LoginKind.PASSKEY), items.map { it.kind })
+        val password = items.single { it.id == "gh" }
+        assertEquals("pw", password.login.password)
+        assertTrue(password.login.totp.isEmpty() && password.login.passkeys.isEmpty())
+        assertEquals("n", password.notes)
+        assertTrue(items.all { it.login.uris == listOf("https://github.com") })
+        // Saving again changes nothing more: separate entries stay as they are.
+        vault.separateCredentials()
+        assertEquals(items, (vault.current as VaultState.Open).contents.items)
+    }
+
+    @Test
     fun `password history, trash, restore, purge and neverSave work`() = runBlocking {
         var now = 10_000L
         val vault = newVault(clock = { now })

@@ -478,10 +478,6 @@ private fun ConfirmCreatePasskey(
     val context = LocalContext.current
     val app = context.passApp
     val scope = rememberCoroutineScope()
-    val matchingLogins = remember(state.revision) {
-        WebAuthn.findMatchingLogins(state.active, options.rpId, options.userName, PublicSuffixes.get(context))
-    }
-    var selectedId by remember(matchingLogins) { mutableStateOf(matchingLogins.firstOrNull()?.id) }
     var saving by remember { mutableStateOf(false) }
     val savedMsg = stringResource(R.string.passkey_saved)
 
@@ -509,30 +505,6 @@ private fun ConfirmCreatePasskey(
         if (!caller.isPrivilegedBrowser) {
             NativeAppNotice(caller, options.rpId)
         }
-        if (matchingLogins.isNotEmpty()) {
-            Text(stringResource(R.string.passkey_save_where), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            matchingLogins.forEach { login ->
-                Surface(onClick = { selectedId = login.id }, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = selectedId == login.id, onClick = { selectedId = login.id })
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(login.name, style = MaterialTheme.typography.bodyLarge)
-                            if (login.login.username.isNotBlank()) {
-                                Text(login.login.username, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            }
-            Surface(onClick = { selectedId = null }, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = selectedId == null, onClick = { selectedId = null })
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.passkey_create_new_login), style = MaterialTheme.typography.bodyLarge)
-                }
-            }
-        }
         Spacer(Modifier.height(8.dp))
         Button(
             onClick = {
@@ -546,36 +518,24 @@ private fun ConfirmCreatePasskey(
                             clientDataHash = clientDataHash,
                             existingForRp = existingForRp,
                         )
-                        val targetItem = selectedId?.let { id -> matchingLogins.firstOrNull { it.id == id } }
-                        val toSave = if (targetItem != null) {
-                            // WebAuthn discoverable credentials replace an existing key for the same (rpId, userHandle).
-                            val kept = targetItem.login.passkeys.filterNot {
+                        // A passkey is always an entry of its own, never added to a password login.
+                        val toSave = Item(
+                            type = ItemType.LOGIN,
+                            name = options.rpName.ifBlank { options.rpId.removePrefix("www.") },
+                            login = Login(
+                                username = options.userName.ifBlank { options.userDisplayName },
+                                uris = listOf(Domains.webUri(options.rpId)),
+                                passkeys = listOf(created.passkey),
+                            ),
+                        )
+                        // WebAuthn discoverable credentials replace an existing key for the same (rpId, userHandle).
+                        val replaced = state.active.filter { item ->
+                            item.login.passkeys.any {
                                 it.rpId.equals(created.passkey.rpId, ignoreCase = true) && it.userHandle == created.passkey.userHandle
                             }
-                            val uris = if (targetItem.login.uris.any { Domains.hostOf(it) == Domains.toAscii(options.rpId) }) {
-                                targetItem.login.uris
-                            } else {
-                                targetItem.login.uris + Domains.webUri(options.rpId)
-                            }
-                            targetItem.copy(
-                                login = targetItem.login.copy(
-                                    username = targetItem.login.username.ifBlank { options.userName },
-                                    uris = uris,
-                                    passkeys = kept + created.passkey,
-                                ),
-                            )
-                        } else {
-                            Item(
-                                type = ItemType.LOGIN,
-                                name = options.rpName.ifBlank { options.rpId.removePrefix("www.") },
-                                login = Login(
-                                    username = options.userName.ifBlank { options.userDisplayName },
-                                    uris = listOf(Domains.webUri(options.rpId)),
-                                    passkeys = listOf(created.passkey),
-                                ),
-                            )
-                        }
+                        }.map { it.id }.toSet()
                         app.vault.save(toSave)
+                        if (replaced.isNotEmpty()) app.vault.trash(replaced)
                         Toast.makeText(context, savedMsg, Toast.LENGTH_SHORT).show()
                         onSuccess(created.responseJson)
                     } catch (e: PasskeyError.AlreadyExists) {

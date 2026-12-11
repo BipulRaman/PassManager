@@ -46,6 +46,7 @@ import `in`.bipul.passman.ui.components.PassIcon
 import `in`.bipul.passman.ui.components.PasswordField
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
+import `in`.bipul.passman.vault.LoginKind
 import `in`.bipul.passman.vault.VaultFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -128,8 +129,9 @@ class Transfer internal constructor(
     }
 
     /**
-     * What importing [p] does: new items added, entries already in the vault updated with newer
-     * details (or left alone when the import is the older copy), 2FA codes joined to their logins.
+     * What importing [p] does: new items added (passwords, 2FA codes and passkeys as separate
+     * entries), and entries already in the vault updated with newer details, or left alone when the
+     * import is the older copy.
      */
     internal fun plan(p: Preview, updateExisting: Boolean): ImportMerge.Plan = ImportMerge.plan(p.items, items(), updateExisting)
 
@@ -274,8 +276,8 @@ fun TransferDialogs(transfer: Transfer) {
     transfer.preview?.let { p ->
         val full = remember(p) { transfer.plan(p, updateExisting = true) }
         val onlyNew = remember(p) { transfer.plan(p, updateExisting = false) }
-        val counts = full.added.groupingBy { it.type }.eachCount()
-        val refreshed = full.updated.size - full.linkedCodes
+        val counts = remember(full) { countsOf(full.added) }
+        val refreshed = full.updated.size
         AlertDialog(
             onDismissRequest = { transfer.preview = null },
             icon = { PassIcon(R.drawable.ic_download, null) },
@@ -289,14 +291,12 @@ fun TransferDialogs(transfer: Transfer) {
                     } else {
                         if (full.added.isNotEmpty()) {
                             Text(stringResource(R.string.import_new_heading), style = MaterialTheme.typography.titleSmall)
-                            for (type in ItemType.entries) {
-                                val n = counts[type] ?: continue
-                                Text("• " + pluralStringResource(typePlural(type), n, n), style = MaterialTheme.typography.bodyMedium)
+                            for ((plural, n) in counts) {
+                                Text("• " + pluralStringResource(plural, n, n), style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                         val notes = buildList {
                             if (refreshed > 0) add(pluralStringResource(R.plurals.import_updated, refreshed, refreshed))
-                            if (full.linkedCodes > 0) add(pluralStringResource(R.plurals.import_codes_linked, full.linkedCodes, full.linkedCodes))
                             if (full.stale > 0) add(pluralStringResource(R.plurals.import_stale, full.stale, full.stale))
                             if (full.unchanged > 0) add(pluralStringResource(R.plurals.import_duplicates, full.unchanged, full.unchanged))
                         }
@@ -484,9 +484,12 @@ private fun sourceName(source: ImportSource): String = stringResource(
     },
 )
 
-private fun typePlural(type: ItemType): Int = when (type) {
-    ItemType.LOGIN -> R.plurals.count_logins
-    ItemType.NOTE -> R.plurals.count_notes
-    ItemType.CARD -> R.plurals.count_cards
-    ItemType.IDENTITY -> R.plurals.count_identities
-}
+/** How many of each there are among [items]: passwords, 2FA codes and passkeys (each its own entry), notes, cards, identities. */
+private fun countsOf(items: List<Item>): List<Pair<Int, Int>> = listOf(
+    R.plurals.count_passwords to items.count { it.type == ItemType.LOGIN && it.kind == LoginKind.PASSWORD },
+    R.plurals.count_codes to items.count { it.type == ItemType.LOGIN && it.kind == LoginKind.TOTP },
+    R.plurals.count_passkeys to items.count { it.type == ItemType.LOGIN && it.kind == LoginKind.PASSKEY },
+    R.plurals.count_notes to items.count { it.type == ItemType.NOTE },
+    R.plurals.count_cards to items.count { it.type == ItemType.CARD },
+    R.plurals.count_identities to items.count { it.type == ItemType.IDENTITY },
+).filter { it.second > 0 }

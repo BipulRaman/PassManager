@@ -11,6 +11,7 @@ import `in`.bipul.passman.vault.Identity
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
 import `in`.bipul.passman.vault.Login
+import `in`.bipul.passman.vault.LoginKind
 import `in`.bipul.passman.vault.Passkey
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,6 +56,7 @@ object Cxf {
     /** A finished export: the CXF JSON, and what went into it. */
     class Export(
         val json: String,
+        /** Passwords (username and password). */
         val logins: Int,
         val passkeys: Int,
         val codes: Int,
@@ -63,9 +65,9 @@ object Cxf {
         val identities: Int,
         /** Passkeys left out: CXF only carries passkeys whose signature counter is zero. */
         val skippedPasskeys: Int,
-    ) {
-        val items: Int get() = logins + cards + notes + identities
-    }
+        /** Entries written, whatever they hold. */
+        val items: Int,
+    )
 
     /** The active [items] as a CXF document holding only the credential [types] asked for (all of them if empty). */
     fun write(items: List<Item>, types: Set<String> = emptySet(), now: Long = System.currentTimeMillis()): Export {
@@ -79,6 +81,7 @@ object Cxf {
         var notes = 0
         var identities = 0
         var skipped = 0
+        var entries = 0
         for (item in items.filter { !it.inTrash }) {
             val credentials = JSONArray()
             fun add(type: String, credential: JSONObject): Boolean {
@@ -89,14 +92,15 @@ object Cxf {
             val extra = item.fields.toMutableList()
             var itemPasskeys = 0
             var itemCodes = 0
+            var itemPassword = false
             when (item.type) {
                 ItemType.LOGIN -> {
                     val l = item.login
-                    if (l.username.isNotBlank() || l.password.isNotEmpty()) {
-                        add(BASIC_AUTH, JSONObject().apply {
+                    if (item.kind == LoginKind.PASSWORD && (l.username.isNotBlank() || l.password.isNotEmpty())) {
+                        itemPassword = add(BASIC_AUTH, JSONObject().apply {
                             if (l.username.isNotBlank()) put("username", field("string", l.username))
                             if (l.password.isNotEmpty()) put("password", field("concealed-string", l.password))
-                        })
+                        }) && l.password.isNotEmpty()
                     }
                     for (p in l.passkeys) {
                         if (PASSKEY !in wanted) break
@@ -167,10 +171,11 @@ object Cxf {
                 put("credentials", credentials)
             })
             if (item.folder.isNotBlank()) folders.getOrPut(item.folder.trim()) { mutableListOf() } += id
+            entries++
             passkeys += itemPasskeys
             codes += itemCodes
             when (item.type) {
-                ItemType.LOGIN -> logins++
+                ItemType.LOGIN -> if (itemPassword) logins++
                 ItemType.CARD -> cards++
                 ItemType.NOTE -> notes++
                 ItemType.IDENTITY -> identities++
@@ -194,7 +199,7 @@ object Cxf {
             .put("exporterDisplayName", EXPORTER_NAME)
             .put("timestamp", now / 1000)
             .put("accounts", JSONArray().put(account))
-        return Export(header.toString(), logins, passkeys, codes, cards, notes, identities, skipped)
+        return Export(header.toString(), logins, passkeys, codes, cards, notes, identities, skipped, entries)
     }
 
     /** The items in a CXF document (from Google Password Manager, Bitwarden, 1Password, Apple Passwords…); [now] dates undated items (0: unknown). */
@@ -246,7 +251,8 @@ object Cxf {
 
         val basics = mutableListOf<Pair<String, String>>()
         val passkeys = mutableListOf<Passkey>()
-        var totp = ""
+        // Each 2FA code: (its otpauth:// setup, its account).
+        val codes = mutableListOf<Pair<String, String>>()
         val notes = mutableListOf<String>()
         val fields = mutableListOf<CustomField>()
         var card: Card? = null
@@ -255,7 +261,7 @@ object Cxf {
             when (c.optString("type")) {
                 BASIC_AUTH -> basics += value(c, "username") to value(c, "password")
                 PASSKEY -> passkey(c, title, created)?.let(passkeys::add)
-                TOTP -> totp(c, title)?.let { if (totp.isEmpty()) totp = it else fields += CustomField("2FA", it, hidden = true) }
+                TOTP -> totp(c, title)?.let { codes += it to c.optString("username").trim() }
                 NOTE -> value(c, "content").takeIf { it.isNotBlank() }?.let(notes::add)
                 CREDIT_CARD -> {
                     val (month, year) = yearMonth(value(c, "expiryDate"))
@@ -301,10 +307,12 @@ object Cxf {
 
         val results = mutableListOf<Item>()
         val base = Item(type = ItemType.NOTE, name = title, folder = folder, favorite = o.optBoolean("favorite"), created = created, updated = updated)
-        if (basics.isNotEmpty() || passkeys.isNotEmpty() || totp.isNotEmpty()) {
+        // One item's password, 2FA code and passkeys arrive together here; the vault keeps each as its own entry (Item.separated).
+        if (basics.isNotEmpty() || passkeys.isNotEmpty() || codes.isNotEmpty()) {
             val (username, password) = basics.firstOrNull() ?: ("" to "")
+            val (totp, account) = codes.firstOrNull() ?: ("" to "")
             val loginUris = uris.ifEmpty { passkeys.map { "https://" + it.rpId }.distinct() }
-            val user = username.ifBlank { passkeys.firstOrNull()?.userName.orEmpty() }
+            val user = username.ifBlank { passkeys.firstOrNull()?.userName.orEmpty() }.ifBlank { account }
             results += base.copy(
                 type = ItemType.LOGIN,
                 name = title.ifBlank { Importer.nameFor(loginUris, user, totp) },
@@ -312,6 +320,9 @@ object Cxf {
             )
             for ((u, p) in basics.drop(1)) {
                 results += base.copy(id = Item.newId(), type = ItemType.LOGIN, name = title.ifBlank { Importer.nameFor(uris, u) }, login = Login(username = u, password = p, uris = uris))
+            }
+            for ((code, a) in codes.drop(1)) {
+                results += base.copy(id = Item.newId(), type = ItemType.LOGIN, name = title.ifBlank { Importer.nameFor(uris, a, code) }, login = Login(username = a.ifBlank { username }, uris = uris, totp = code))
             }
         }
         card?.let { c ->

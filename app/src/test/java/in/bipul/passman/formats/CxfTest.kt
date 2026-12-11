@@ -9,6 +9,7 @@ import `in`.bipul.passman.vault.Identity
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
 import `in`.bipul.passman.vault.Login
+import `in`.bipul.passman.vault.LoginKind
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -42,13 +43,13 @@ class CxfTest {
             Item(id = "id-1", type = ItemType.IDENTITY, name = "Me", identity = Identity(firstName = "Alice", lastName = "Smith", address1 = "1 Main St", address2 = "Flat 2", city = "Pune", country = "IN", email = "alice@example.com")),
             Item(id = "note-1", type = ItemType.NOTE, name = "Wi-Fi", notes = "guest / hunter2"),
             Item(id = "gone", type = ItemType.NOTE, name = "Trashed", notes = "x", deleted = 1L),
-        )
+        ).flatMap { it.separated() } // As the vault keeps them: password, 2FA code and each passkey apart.
         val export = Cxf.write(items, now = 1_700_000_000_000L)
         assertEquals(1, export.logins)
         assertEquals(1, export.passkeys)
         assertEquals(1, export.skippedPasskeys)
         assertEquals(1, export.codes)
-        assertEquals(4, export.items)
+        assertEquals(6, export.items) // password, 2FA code, passkey, card, identity, note
 
         val header = JSONObject(export.json)
         assertEquals(1, header.getJSONObject("version").getInt("major"))
@@ -57,19 +58,22 @@ class CxfTest {
         assertEquals("Work", account.getJSONArray("collections").getJSONObject(0).getString("title"))
 
         val back = Cxf.read(export.json)
-        val login = back.single { it.type == ItemType.LOGIN }
+        val logins = back.filter { it.type == ItemType.LOGIN }
+        assertEquals(listOf(LoginKind.PASSWORD, LoginKind.TOTP, LoginKind.PASSKEY), logins.map { it.kind })
+        val login = logins[0]
         assertEquals("GitHub", login.name)
         assertEquals("Work", login.folder)
         assertTrue(login.favorite)
         assertEquals("alice", login.login.username)
         assertEquals("pw", login.login.password)
         assertEquals(listOf("https://github.com", "androidapp://com.github.android"), login.login.uris)
-        assertTrue(login.login.totp.contains("secret=JBSWY3DPEHPK3PXP"))
         assertEquals("recovery codes in safe", login.notes)
         assertEquals(listOf(CustomField("PIN", "1234", hidden = true)), login.fields)
         assertEquals(5_000L, login.created)
+        assertTrue(logins[1].login.totp.contains("secret=JBSWY3DPEHPK3PXP"))
+        assertEquals("alice", logins[1].login.username)
 
-        val imported = login.login.passkeys.single()
+        val imported = logins[2].login.passkeys.single()
         assertEquals(pk.credentialId, imported.credentialId)
         assertEquals("github.com", imported.rpId)
         assertEquals(0L, imported.signCount)

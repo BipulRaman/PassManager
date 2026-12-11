@@ -71,6 +71,7 @@ import `in`.bipul.passman.ui.LocalAppState
 import `in`.bipul.passman.ui.theme.Depth
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
+import `in`.bipul.passman.vault.LoginKind
 import kotlinx.coroutines.launch
 
 @Composable
@@ -142,6 +143,23 @@ fun typeName(type: ItemType): String = stringResource(
         ItemType.IDENTITY -> R.string.type_identity
     },
 )
+
+/** What an item is, as the user knows it: a password, a 2FA code or a passkey for logins, else its type. */
+@Composable
+fun kindName(type: ItemType, kind: LoginKind): String =
+    if (type != ItemType.LOGIN) typeName(type) else stringResource(kindLabel(kind))
+
+fun kindLabel(kind: LoginKind): Int = when (kind) {
+    LoginKind.PASSWORD -> R.string.kind_password
+    LoginKind.TOTP -> R.string.kind_totp
+    LoginKind.PASSKEY -> R.string.kind_passkey
+}
+
+fun kindIcon(kind: LoginKind): Int = when (kind) {
+    LoginKind.PASSWORD -> R.drawable.ic_password
+    LoginKind.TOTP -> R.drawable.ic_timer
+    LoginKind.PASSKEY -> R.drawable.ic_passkey
+}
 
 /** A rounded card holding a group of fields. */
 @Composable

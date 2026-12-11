@@ -1,6 +1,5 @@
 package `in`.bipul.passman.formats
 
-import `in`.bipul.passman.autofill.Domains
 import `in`.bipul.passman.otp.Base32
 import `in`.bipul.passman.otp.OtpSecret
 import `in`.bipul.passman.otp.Totp
@@ -13,9 +12,8 @@ import org.json.JSONObject
 
 /**
  * 2FA codes coming in from anywhere: QR codes, typed keys, Google Authenticator transfers, other
- * authenticator apps' export files, password managers' exports and on-device transfers. All of them
- * are named after the service that issued the code, and only join an existing login of that same
- * service (never one that merely shares an email address).
+ * authenticator apps' export files, password managers' exports and on-device transfers. Each one
+ * becomes a 2FA entry of its own, named after the service that issued it; it never joins a login.
  */
 object TotpImport {
 
@@ -29,19 +27,7 @@ object TotpImport {
         data object None : FileResult
     }
 
-    /** What importing [Item]s does to the 2FA codes among them. */
-    data class Plan(
-        /** Existing (or just-imported) logins that get a 2FA code they didn't have. */
-        val updated: List<Item>,
-        /** Items to add as they are. */
-        val added: List<Item>,
-        /** 2FA codes already in the vault, left out. */
-        val skipped: Int,
-    ) {
-        val linked: Int get() = updated.size
-    }
-
-    /** The login a 2FA [secret] becomes when it has no login of its own: named after its issuer (or account). */
+    /** The 2FA entry for [secret]: named after its issuer (or account). */
     fun itemFor(secret: OtpSecret, untitled: String = UNTITLED, now: Long = 0L): Item = Item(
         type = ItemType.LOGIN,
         name = nameFor(secret, untitled),
@@ -58,99 +44,6 @@ object TotpImport {
 
     /** A 2FA code's identity (its secret), whatever way the setup is written. */
     fun secretKey(totp: String): String? = if (totp.isBlank()) null else Totp.parse(totp)?.let { Base32.encode(it.secret) }
-
-    /** The identities of every 2FA code already in [items]. */
-    fun knownSecrets(items: List<Item>): Set<String> =
-        items.filter { !it.inTrash && it.type == ItemType.LOGIN }.mapNotNullTo(HashSet()) { secretKey(it.login.totp) }
-
-    /** A login that holds nothing but a 2FA code (and maybe a username): what authenticator apps export. */
-    fun isCodeOnly(item: Item): Boolean =
-        item.type == ItemType.LOGIN && item.login.totp.isNotBlank() && item.login.password.isEmpty() && item.login.passkeys.isEmpty()
-
-    /** True for a code-only item whose 2FA code is already in the vault. */
-    fun isKnownCode(item: Item, known: Set<String>): Boolean = isCodeOnly(item) && secretKey(item.login.totp)?.let { it in known } == true
-
-    /** Whether [item] is a login for the service that issued a 2FA code: its name, a website or an app names [issuer]. */
-    fun issuerMatches(item: Item, issuer: String): Boolean {
-        val wanted = issuerTokens(issuer)
-        return wanted.isNotEmpty() && loginTokens(item).any { it in wanted }
-    }
-
-    /**
-     * The login among [items] a 2FA [secret] belongs to, or null to keep it as its own entry. The
-     * issuer must match the login (a shared email address alone says nothing about the service), the
-     * account mustn't contradict the login's username, and it must be the only such login.
-     */
-    fun findLoginFor(secret: OtpSecret, items: List<Item>): Item? {
-        val fits = items.filter {
-            it.type == ItemType.LOGIN && !it.inTrash && it.login.totp.isBlank() &&
-                issuerMatches(it, secret.issuer) && accountFits(it, secret.account)
-        }
-        val exact = fits.filter { secret.account.isNotBlank() && it.login.username.trim().equals(secret.account.trim(), ignoreCase = true) }
-        return when {
-            exact.size == 1 -> exact[0]
-            exact.size > 1 -> null
-            fits.size == 1 -> fits[0]
-            else -> null
-        }
-    }
-
-    /**
-     * Works out where the 2FA codes among [imported] go: code-only items join the one matching login
-     * (already in [existing], or imported alongside them), codes already in the vault are skipped, and
-     * everything else is added as it is.
-     */
-    fun plan(imported: List<Item>, existing: List<Item>, untitled: String = UNTITLED): Plan {
-        val active = existing.filter { !it.inTrash }
-        val known = knownSecrets(active).toMutableSet()
-        val added = imported.filterNot(::isCodeOnly).toMutableList()
-        val updated = LinkedHashMap<String, Item>()
-        val open = active.filter { it.type == ItemType.LOGIN && it.login.totp.isBlank() }.toMutableList()
-        var skipped = 0
-        for (item in imported.filter(::isCodeOnly)) {
-            val secret = Totp.parse(item.login.totp)
-            if (secret == null) {
-                added += item
-                continue
-            }
-            if (!known.add(Base32.encode(secret.secret))) {
-                skipped++
-                continue
-            }
-            val probe = OtpSecret(
-                secret.secret, secret.algorithm, secret.digits, secret.period,
-                issuer = secret.issuer.ifBlank { item.name.takeUnless { it == untitled }.orEmpty() },
-                account = secret.account.ifBlank { item.login.username },
-            )
-            val candidates = open + added.filter { it.type == ItemType.LOGIN && it.login.totp.isBlank() }
-            val match = findLoginFor(probe, candidates)
-            if (match == null) {
-                added += item
-                continue
-            }
-            val joined = join(match, item)
-            val at = added.indexOfFirst { it === match }
-            if (at >= 0) {
-                added[at] = joined
-            } else {
-                open.remove(match)
-                updated[match.id] = joined
-            }
-        }
-        return Plan(updated.values.toList(), added, skipped)
-    }
-
-    /** [login] with [code]'s 2FA setup (and anything else the code-only item carried). */
-    private fun join(login: Item, code: Item): Item = login.copy(
-        favorite = login.favorite || code.favorite,
-        notes = listOf(login.notes, code.notes).filter { it.isNotBlank() }.distinct().joinToString("\n\n"),
-        fields = (login.fields + code.fields).distinct(),
-        login = login.login.copy(
-            totp = code.login.totp,
-            username = login.login.username.ifBlank { code.login.username },
-            uris = (login.login.uris + code.login.uris).distinct(),
-        ),
-    )
 
     /**
      * Reads another authenticator app's export: Aegis, 2FAS, andOTP, FreeOTP+, LastPass Authenticator
@@ -305,39 +198,7 @@ object TotpImport {
         }
     }
 
-    private fun accountFits(item: Item, account: String): Boolean =
-        account.isBlank() || item.login.username.isBlank() || item.login.username.trim().equals(account.trim(), ignoreCase = true)
-
-    private fun token(text: String): String = text.lowercase().filter(Char::isLetterOrDigit)
-
-    /** The names an issuer goes by: "GitHub" -> {github}; "accounts.google.com" -> {accountsgooglecom, google}. */
-    private fun issuerTokens(issuer: String): Set<String> {
-        val raw = issuer.trim().lowercase()
-        if (raw.isEmpty()) return emptySet()
-        val tokens = mutableSetOf(token(raw))
-        if ('.' in raw && ' ' !in raw) raw.split('.').dropLast(1).map(::token).filterTo(tokens) { it !in GENERIC }
-        return tokens.filterTo(HashSet()) { it.length >= 2 }
-    }
-
-    /** The names a login goes by: its name (whole and word by word), and its websites' and apps' names. */
-    private fun loginTokens(item: Item): Set<String> {
-        val tokens = mutableSetOf(token(item.name))
-        item.name.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).mapTo(tokens, ::token)
-        for (uri in item.login.uris) {
-            val host = Domains.hostOf(uri)
-            val parts = host?.split('.')?.dropLast(1) ?: Domains.appOf(uri)?.split('.').orEmpty()
-            parts.map(::token).filterTo(tokens) { it !in GENERIC }
-        }
-        return tokens.filterTo(HashSet()) { it.length >= 2 }
-    }
-
     const val UNTITLED = "Untitled"
-
-    /** Domain and package parts that say nothing about which service it is. */
-    private val GENERIC = setOf(
-        "www", "m", "com", "org", "net", "co", "io", "in", "app", "apps", "android", "mobile", "web", "login", "signin",
-        "accounts", "account", "auth", "id", "sso", "my", "secure", "portal",
-    )
 
     private val LINK = Regex("(?:otpauth(?:-migration)?|steam)://[^\\s\"'<>,;]+", RegexOption.IGNORE_CASE)
 }

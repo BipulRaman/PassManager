@@ -93,8 +93,10 @@ dependencies {
     implementation("androidx.credentials:credentials:1.6.0")
     // On-device credential transfer (FIDO Credential Exchange) with Google Password Manager and other
     // password managers. Google Play services carries it app to app on the phone; still no network
-    // permission (PermissionsTest checks).
+    // permission (PermissionsTest checks). The play-services artifact is the implementation the main
+    // library finds through its manifest entry at runtime; without it every transfer fails.
     implementation("androidx.credentials.providerevents:providerevents:1.0.0-beta01")
+    implementation("androidx.credentials.providerevents:providerevents-play-services:1.0.0-beta01")
     // Scanning 2FA QR codes: CameraX for the camera, ZXing (offline, pure Java) to read the code.
     implementation("androidx.camera:camera-camera2:1.6.2")
     implementation("androidx.camera:camera-lifecycle:1.6.2")

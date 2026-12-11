@@ -214,6 +214,9 @@ class Vault(
 
     suspend fun emptyTrash() = change { contents -> contents.copy(items = contents.items.filterNot { it.inTrash }) }
 
+    /** Splits logins that hold more than one credential (from older versions) into separate entries. */
+    suspend fun separateCredentials() = change { it }
+
     /** Items brought in by an import. One with the id of an item here (a PassManager backup) replaces it if it's newer. */
     suspend fun add(items: List<Item>) = change { contents ->
         val now = clock()
@@ -339,7 +342,8 @@ class Vault(
 
     private suspend fun change(transform: (VaultContents) -> VaultContents) = mutex.withLock {
         val open = state.value as? VaultState.Open ?: throw VaultLockedException()
-        val next = transform(open.contents)
+        // Passwords, 2FA codes and passkeys are always kept as separate entries, whatever the change.
+        val next = transform(open.contents).let { c -> c.copy(items = c.items.flatMap(Item::separated)) }
         if (next == open.contents) return@withLock
         val f = file ?: throw VaultLockedException()
         val vaultKey = synchronized(keyLock) { key?.copyOf() } ?: throw VaultLockedException()

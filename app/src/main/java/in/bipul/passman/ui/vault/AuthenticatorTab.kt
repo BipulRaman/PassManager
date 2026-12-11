@@ -29,7 +29,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
@@ -39,14 +38,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,7 +63,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import `in`.bipul.passman.R
-import `in`.bipul.passman.data.Preferences
+import `in`.bipul.passman.formats.ImportMerge
 import `in`.bipul.passman.formats.TotpImport
 import `in`.bipul.passman.otp.Base32
 import `in`.bipul.passman.otp.OtpSecret
@@ -119,7 +116,6 @@ fun totpEntries(items: List<Item>, query: String = ""): List<TotpEntry> {
 @Composable
 fun AuthenticatorTab(
     state: VaultState.Open,
-    prefs: Preferences,
     transfer: Transfer,
     openAddSignal: Int,
     onAddSignalHandled: () -> Unit,
@@ -144,8 +140,7 @@ fun AuthenticatorTab(
 
     val allEntries = remember(state.revision) { totpEntries(state.active) }
     val entries = remember(state.revision, query) { totpEntries(state.active, query) }
-    val misplaced = remember(allEntries, prefs.keptTotp) { misplacedTotp(allEntries, prefs.keptTotp) }
-    var reviewing by remember { mutableStateOf(false) }
+
     val notTotp = stringResource(R.string.totp_invalid)
     val noQr = stringResource(R.string.qr_not_found)
     val codeLabel = stringResource(R.string.totp_code)
@@ -245,9 +240,7 @@ fun AuthenticatorTab(
                         )
                     }
                 } else {
-                    if (misplaced.isNotEmpty()) {
-                        item(key = "misplaced") { MisplacedBanner(misplaced.size) { reviewing = true } }
-                    }
+
                     item(key = "hint") {
                         Text(
                             stringResource(R.string.auth_tap_to_copy),
@@ -299,12 +292,7 @@ fun AuthenticatorTab(
         }
     }
 
-    if (reviewing) {
-        ReviewMisplacedDialog(
-            entries = misplaced,
-            onDone = { reviewing = false },
-        )
-    }
+
 
     if (scanning) {
         QrScanDialog(
@@ -384,11 +372,8 @@ fun AuthenticatorTab(
 
 @Composable
 private fun AuthenticatorCard(entry: TotpEntry, now: Long, onCopy: () -> Unit, onOpen: () -> Unit) {
-    // A code kept in a login for another service is shown under its own service's name.
-    val issuer = entry.secret.issuer.trim()
-    val elsewhere = issuer.isNotEmpty() && !TotpImport.issuerMatches(entry.item, issuer)
-    val title = if (elsewhere) issuer else entry.item.name
-    val account = entry.item.login.username.ifBlank { entry.secret.account.ifBlank { if (elsewhere) "" else issuer } }
+    val title = entry.item.name
+    val account = entry.item.login.username.ifBlank { entry.secret.account }
     Card(
         onClick = onCopy,
         shape = RoundedCornerShape(20.dp),
@@ -403,12 +388,8 @@ private fun AuthenticatorCard(entry: TotpEntry, now: Long, onCopy: () -> Unit, o
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val sub = listOfNotNull(
-                    account.takeIf { it.isNotBlank() && !it.equals(title, ignoreCase = true) },
-                    if (elsewhere) stringResource(R.string.auth_misplaced_in, entry.item.name) else null,
-                ).joinToString(" · ")
-                if (sub.isNotBlank()) {
-                    Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (account.isNotBlank() && !account.equals(title, ignoreCase = true)) {
+                    Text(account, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Spacer(Modifier.height(6.dp))
                 TotpCode(entry.secret, now)
@@ -419,92 +400,6 @@ private fun AuthenticatorCard(entry: TotpEntry, now: Long, onCopy: () -> Unit, o
         }
     }
 }
-
-@Composable
-private fun MisplacedBanner(count: Int, onReview: () -> Unit) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            PassIcon(R.drawable.ic_warning, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text("${stringResource(R.string.auth_misplaced_title)} ($count)", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
-                Text(stringResource(R.string.auth_misplaced_text), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
-            }
-            TextButton(onClick = onReview) { Text(stringResource(R.string.auth_misplaced_review)) }
-        }
-    }
-}
-
-/** Lists the [entries] kept in another service's login; ticked ones move to logins of their own, the rest are kept. */
-@Composable
-private fun ReviewMisplacedDialog(entries: List<TotpEntry>, onDone: () -> Unit) {
-    val app = LocalAppState.current
-    val resources = LocalResources.current
-    val untitled = stringResource(R.string.untitled)
-    val ticked = remember(entries) { mutableStateListOf<String>().apply { addAll(entries.map { misplacedKey(it) }) } }
-    AlertDialog(
-        onDismissRequest = onDone,
-        icon = { PassIcon(R.drawable.ic_warning, null) },
-        title = { Text(stringResource(R.string.auth_misplaced_title)) },
-        text = {
-            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
-                Text(stringResource(R.string.auth_misplaced_dialog_text), style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.height(8.dp))
-                for (entry in entries) {
-                    val key = misplacedKey(entry)
-                    val toggle = { if (key in ticked) ticked.remove(key) else ticked.add(key) }
-                    Row(
-                        Modifier.fillMaxWidth().clickable { toggle() }.padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = key in ticked, onCheckedChange = { toggle() })
-                        Spacer(Modifier.width(4.dp))
-                        Column(Modifier.weight(1f)) {
-                            val who = entry.secret.account.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-                            Text(entry.secret.issuer + who, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                stringResource(R.string.auth_misplaced_in, entry.item.name),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = ticked.isNotEmpty(),
-                onClick = {
-                    val chosen = entries.filter { misplacedKey(it) in ticked }
-                    val kept = entries.filter { misplacedKey(it) !in ticked }.map(::misplacedKey)
-                    onDone()
-                    app.launch {
-                        val moved = chosen.map { separateTotp(it, untitled) }
-                        for ((original, _) in moved) app.vault.save(original)
-                        app.vault.add(moved.map { it.second })
-                        if (kept.isNotEmpty()) app.settings.update { it.copy(keptTotp = it.keptTotp + kept) }
-                        app.say(resources.getQuantityString(R.plurals.auth_misplaced_moved, moved.size, moved.size))
-                    }
-                },
-            ) { Text(stringResource(R.string.auth_misplaced_move)) }
-        },
-        dismissButton = {
-            TextButton(onClick = {
-                val kept = entries.map(::misplacedKey)
-                onDone()
-                app.settings.update { it.copy(keptTotp = it.keptTotp + kept) }
-            }) { Text(stringResource(R.string.auth_misplaced_keep)) }
-        },
-    )
-}
-
 @Composable
 private fun AddOption(icon: Int, text: String, supporting: String? = null, onClick: () -> Unit) {
     ListItem(
@@ -516,6 +411,7 @@ private fun AddOption(icon: Int, text: String, supporting: String? = null, onCli
     )
 }
 
+/** Saves a scanned or typed 2FA code as its own entry (never inside a login), named after its service. */
 @Composable
 private fun SaveSingleTotpDialog(
     state: VaultState.Open,
@@ -525,35 +421,22 @@ private fun SaveSingleTotpDialog(
     onDismiss: () -> Unit,
 ) {
     val app = LocalAppState.current
-    val candidates = remember(state.revision, secret) {
-        state.active
-            .filter { it.type == ItemType.LOGIN && it.login.totp.isBlank() }
-            .sortedWith(
-                compareByDescending<Item> { TotpImport.issuerMatches(it, secret.issuer) }
-                    .thenByDescending { secret.account.isNotBlank() && it.login.username.equals(secret.account, ignoreCase = true) }
-                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name },
-            )
-    }
-    val suggested = remember(candidates, secret) { TotpImport.findLoginFor(secret, candidates) }
-    var targetId by remember(suggested) { mutableStateOf(suggested?.id) }
     var name by remember(secret) { mutableStateOf(TotpImport.nameFor(secret, "")) }
     var account by remember(secret) { mutableStateOf(secret.account) }
     val untitled = stringResource(R.string.untitled)
+    val known = remember(state.revision, secret) {
+        val key = Base32.encode(secret.secret)
+        state.active.firstOrNull { it.type == ItemType.LOGIN && TotpImport.secretKey(it.login.totp) == key }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.auth_save_title)) },
         text = {
-            Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.auth_save_where), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Surface(onClick = { targetId = null }, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(selected = targetId == null, onClick = { targetId = null })
-                        Spacer(Modifier.width(8.dp))
-                        Text(stringResource(R.string.auth_create_new), style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
-                if (targetId == null) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (known != null) {
+                    Text(stringResource(R.string.auth_already_saved, known.name), style = MaterialTheme.typography.bodyMedium)
+                } else {
                     OutlinedTextField(
                         value = name,
                         onValueChange = { name = it },
@@ -570,56 +453,33 @@ private fun SaveSingleTotpDialog(
                         keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                }
-                candidates.take(8).forEach { login ->
-                    Surface(onClick = { targetId = login.id }, color = Color.Transparent, modifier = Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = targetId == login.id, onClick = { targetId = login.id })
-                            Spacer(Modifier.width(8.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(login.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (login.login.username.isNotBlank()) {
-                                    Text(login.login.username, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
+                    Text(stringResource(R.string.auth_separate_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    val chosen = targetId?.let { id -> candidates.firstOrNull { it.id == id } }
-                    val toSave = if (chosen != null) {
-                        chosen.copy(login = chosen.login.copy(totp = storedUri, username = chosen.login.username.ifBlank { secret.account }))
-                    } else {
+            if (known == null) {
+                TextButton(
+                    onClick = {
                         val title = name.trim().ifBlank { account.trim().ifBlank { untitled } }
                         val acct = account.trim()
-                        val uri = Totp.uri(
-                            OtpSecret(
-                                secret = secret.secret,
-                                algorithm = secret.algorithm,
-                                digits = secret.digits,
-                                period = secret.period,
-                                issuer = name.trim().ifBlank { secret.issuer },
-                                account = acct.ifBlank { secret.account },
-                            ),
-                        )
-                        Item(type = ItemType.LOGIN, name = title, login = Login(username = acct, totp = uri))
-                    }
-                    app.launch {
-                        app.vault.save(toSave)
-                        onSaved()
-                    }
-                },
-            ) { Text(stringResource(R.string.save)) }
+                        val uri = if (name.trim() == secret.issuer && acct == secret.account) {
+                            storedUri
+                        } else {
+                            Totp.uri(OtpSecret(secret.secret, secret.algorithm, secret.digits, secret.period, name.trim().ifBlank { secret.issuer }, acct.ifBlank { secret.account }))
+                        }
+                        app.launch {
+                            app.vault.save(Item(type = ItemType.LOGIN, name = title, login = Login(username = acct, totp = uri)))
+                            onSaved()
+                        }
+                    },
+                ) { Text(stringResource(R.string.save)) }
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(if (known == null) R.string.cancel else R.string.close)) } },
     )
 }
-
-/** Saves several 2FA codes at once (a Google Authenticator transfer QR): each into its own service's login, or a new one. */
+/** Saves several 2FA codes at once (a Google Authenticator transfer QR), each as its own entry; ones already in the vault are skipped. */
 @Composable
 private fun ImportMigrationDialog(
     state: VaultState.Open,
@@ -629,36 +489,25 @@ private fun ImportMigrationDialog(
 ) {
     val app = LocalAppState.current
     val untitled = stringResource(R.string.untitled)
-    val newLabel = stringResource(R.string.auth_import_new)
     val plan = remember(state.revision, secrets) {
-        TotpImport.plan(secrets.map { TotpImport.itemFor(it, untitled, System.currentTimeMillis()) }, state.active, untitled)
+        ImportMerge.plan(secrets.map { TotpImport.itemFor(it, untitled) }, state.active)
     }
-    val known = remember(state.revision) { TotpImport.knownSecrets(state.active) }
-    val into = remember(plan) { plan.updated.associate { it.login.totp to it.name } }
+    val known = plan.unchanged + plan.stale + plan.updated.size
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.auth_import_title)) },
         text = {
             Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(pluralStringResource(R.plurals.auth_import_summary, secrets.size, secrets.size))
-                if (plan.linked > 0) {
-                    Text(pluralStringResource(R.plurals.auth_import_linked, plan.linked, plan.linked), style = MaterialTheme.typography.bodySmall)
-                }
-                if (plan.skipped > 0) {
-                    Text(pluralStringResource(R.plurals.auth_import_known, plan.skipped, plan.skipped), style = MaterialTheme.typography.bodySmall)
+                if (known > 0) {
+                    Text(pluralStringResource(R.plurals.auth_import_known, known, known), style = MaterialTheme.typography.bodySmall)
                 }
                 Spacer(Modifier.height(4.dp))
                 for (s in secrets) {
                     val title = TotpImport.nameFor(s, untitled)
                     val sub = s.account.takeIf { it.isNotBlank() && it != title }
-                    val uri = Totp.uri(s)
-                    val where = when {
-                        Base32.encode(s.secret) in known -> null
-                        into[uri] != null -> stringResource(R.string.auth_import_into, into.getValue(uri))
-                        else -> newLabel
-                    }
                     Text(
-                        listOfNotNull("• $title" + (sub?.let { " ($it)" } ?: ""), where).joinToString(" → "),
+                        "• $title" + (sub?.let { " ($it)" } ?: ""),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -667,34 +516,15 @@ private fun ImportMigrationDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = plan.added.isNotEmpty() || plan.linked > 0,
+                enabled = plan.added.isNotEmpty(),
                 onClick = {
                     app.launch {
-                        if (plan.added.isNotEmpty()) app.vault.add(plan.added)
-                        for (item in plan.updated) app.vault.save(item)
-                        onImported(plan.added.size + plan.linked)
+                        app.vault.applyImport(plan.added, emptyList())
+                        onImported(plan.added.size)
                     }
                 },
             ) { Text(stringResource(R.string.import_all)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
-}
-/**
- * 2FA codes kept in a login for some other service (their issuer names a different site), as
- * earlier versions' imports could leave them when a code's email address matched another login.
- */
-internal fun misplacedTotp(entries: List<TotpEntry>, kept: Set<String> = emptySet()): List<TotpEntry> =
-    entries.filter { it.secret.issuer.isNotBlank() && !TotpImport.issuerMatches(it.item, it.secret.issuer) && misplacedKey(it) !in kept }
-
-/** The key under which "keep it where it is" is remembered for a [misplacedTotp] entry. */
-internal fun misplacedKey(entry: TotpEntry): String = entry.item.id + "|" + entry.secret.issuer.trim().lowercase()
-
-/** Moves a misplaced 2FA code out of its login into a login of its own: (the login without it, the new login). */
-internal fun separateTotp(entry: TotpEntry, untitled: String): Pair<Item, Item> {
-    val own = TotpImport.itemFor(entry.secret, untitled).copy(
-        folder = entry.item.folder,
-        login = Login(username = entry.secret.account, totp = entry.item.login.totp),
-    )
-    return entry.item.copy(login = entry.item.login.copy(totp = "")) to own
 }

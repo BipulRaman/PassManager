@@ -7,7 +7,9 @@ import `in`.bipul.passman.vault.Card
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
 import `in`.bipul.passman.vault.Login
+import `in`.bipul.passman.vault.LoginKind
 import `in`.bipul.passman.vault.OldPassword
+import `in`.bipul.passman.vault.Passkey
 import `in`.bipul.passman.vault.Vault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -252,10 +254,12 @@ class FormatsTest {
         val wiki = Item(type = ItemType.LOGIN, name = "Wiki", login = Login("me", "wiki-2", listOf("https://wiki.example"), history = listOf(OldPassword("wiki-1", 100))), updated = 100)
 
         val plan = ImportMerge.plan(imported + wiki, vault, now = 10_000L)
-        assertEquals(listOf("New"), plan.added.map { it.name })
-        assertEquals(setOf("gh", "shop", "wiki"), plan.updated.map { it.id }.toSet())
+        // Shop's 2FA code becomes a 2FA entry of its own, never part of the Shop password login.
+        assertEquals(listOf("Shop", "New"), plan.added.map { it.name })
+        assertEquals(listOf(LoginKind.TOTP, LoginKind.PASSWORD), plan.added.map { it.kind })
+        assertEquals(setOf("gh", "wiki"), plan.updated.map { it.id }.toSet())
         assertEquals(2, plan.unchanged) // Mail, and GitHub's second row
-        assertEquals(1, plan.stale) // Bank: its imported password is one the vault already replaced
+        assertEquals(2, plan.stale) // Bank: its password was already replaced; Shop: the vault's copy is newer
 
         val gh = plan.updated.single { it.id == "gh" }
         assertEquals("new-pw", gh.login.password)
@@ -264,18 +268,17 @@ class FormatsTest {
         assertEquals("GitHub", gh.name)
         assertEquals(3_000L, gh.updated)
 
-        // Stale by date: the vault's newer password stays; only the missing 2FA code is filled in.
-        val shop = plan.updated.single { it.id == "shop" }
-        assertEquals("shop-now", shop.login.password)
-        assertEquals("JBSWY3DPEHPK3PXP", shop.login.totp)
-        assertEquals(9_000L, shop.updated)
+        val shopCode = plan.added.first()
+        assertEquals("JBSWY3DPEHPK3PXP", shopCode.login.totp)
+        assertEquals("", shopCode.login.password)
+        assertEquals("me", shopCode.login.username)
 
         assertEquals("wiki-2", plan.updated.single { it.id == "wiki" }.login.password)
         assertEquals(ImportMerge.Freshness.STALE, ImportMerge.freshness(vault[2], imported.single { it.name == "Bank" }))
 
         // "Only add new" leaves every vault entry as it is.
         val onlyNew = ImportMerge.plan(imported, vault, updateExisting = false, now = 10_000L)
-        assertEquals(1, onlyNew.added.size)
+        assertEquals(2, onlyNew.added.size)
         assertTrue(onlyNew.updated.isEmpty())
 
         // The same file again, after importing it: nothing left to do.
@@ -285,36 +288,40 @@ class FormatsTest {
     }
 
     @Test
-    fun `2FA codes join only their own service's login, never one that just shares an email`() {
-        val amazon = Item(type = ItemType.LOGIN, name = "amazon.in", login = Login("me@example.com", "pw", listOf("https://www.amazon.in")))
-        val github = Item(type = ItemType.LOGIN, name = "Work", login = Login("me@example.com", "pw", listOf("https://github.com/login")))
-        val vault = listOf(amazon, github)
-        fun code(issuer: String, account: String) = OtpSecret("12345678901234567890".toByteArray(), issuer = issuer, account = account)
-
-        assertNull(TotpImport.findLoginFor(code("Microsoft", "me@example.com"), vault))
-        assertNull(TotpImport.findLoginFor(code("", "me@example.com"), vault))
-        assertEquals(github, TotpImport.findLoginFor(code("GitHub", "me@example.com"), vault))
-        assertEquals(github, TotpImport.findLoginFor(code("github.com", ""), vault))
-        assertNull(TotpImport.findLoginFor(code("GitHub", "someone-else"), vault))
-        val github2 = github.copy(id = "other", login = github.login.copy(username = "me2@example.com"))
-        assertNull(TotpImport.findLoginFor(code("GitHub", ""), vault + github2))
-        assertEquals(github2, TotpImport.findLoginFor(code("GitHub", "me2@example.com"), vault + github2))
-
-        val known = Item(type = ItemType.LOGIN, name = "AWS", login = Login("ops", "", totp = "JBSWY3DPEHPK3PXP"))
-        val imported = listOf(
-            TotpImport.itemFor(OtpSecret(Base32.decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")!!, issuer = "GitHub", account = "me@example.com")),
-            TotpImport.itemFor(OtpSecret(Base32.decode("MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U")!!, issuer = "Microsoft", account = "me@example.com")),
-            TotpImport.itemFor(OtpSecret(Base32.decode("JBSWY3DPEHPK3PXP")!!, issuer = "Amazon Web Services", account = "ops")),
+    fun `imports keep passwords, 2FA codes and passkeys as separate entries`() {
+        val pk = Passkey(credentialId = "Y3JlZC0x", rpId = "github.com", rpName = "GitHub", userHandle = "dTE", userName = "alice", privateKey = "a2V5")
+        val combined = Item(
+            type = ItemType.LOGIN, name = "GitHub", notes = "n", favorite = true,
+            login = Login("alice", "pw", listOf("https://github.com"), totp = "otpauth://totp/GitHub:alice?secret=GEZDGNBVGY3TQOJQ&issuer=GitHub", passkeys = listOf(pk)),
         )
-        val plan = TotpImport.plan(imported, vault + known)
-        assertEquals(1, plan.skipped)
-        assertEquals(listOf("Work"), plan.updated.map { it.name })
-        assertTrue(plan.updated.single().login.totp.contains("issuer=GitHub"))
-        assertEquals("pw", plan.updated.single().login.password)
-        assertEquals(listOf("Microsoft"), plan.added.map { it.name })
-        assertEquals("me@example.com", plan.added.single().login.username)
-    }
+        val parts = combined.separated()
+        assertEquals(listOf(LoginKind.PASSWORD, LoginKind.TOTP, LoginKind.PASSKEY), parts.map { it.kind })
+        assertEquals(combined.id, parts[0].id)
+        assertEquals(3, parts.map { it.id }.toSet().size)
+        assertEquals("pw", parts[0].login.password)
+        assertTrue(parts[0].login.totp.isEmpty() && parts[0].login.passkeys.isEmpty())
+        assertEquals("n", parts[0].notes)
+        assertTrue(parts[0].favorite)
+        assertEquals("", parts[1].login.password)
+        assertEquals("alice", parts[1].login.username)
+        assertEquals(listOf("https://github.com"), parts[1].login.uris)
+        assertEquals(listOf(pk), parts[2].login.passkeys)
+        assertTrue(parts[2].login.password.isEmpty() && parts[2].login.totp.isEmpty())
+        val single = Item(type = ItemType.LOGIN, name = "x", login = Login("u", "p"))
+        assertEquals(listOf(single), single.separated())
 
+        // Importing the combined login next to the same account's password: its 2FA code and passkey
+        // become entries of their own; nothing joins the password login. A known 2FA code is skipped.
+        val vault = listOf(
+            Item(id = "pw", type = ItemType.LOGIN, name = "GitHub", login = Login("alice", "pw", listOf("https://github.com")), updated = 1),
+            Item(id = "code", type = ItemType.LOGIN, name = "AWS", login = Login("ops", totp = "JBSWY3DPEHPK3PXP"), updated = 1),
+        )
+        val aws = TotpImport.itemFor(OtpSecret(Base32.decode("JBSWY3DPEHPK3PXP")!!, issuer = "Amazon Web Services", account = "ops"))
+        val plan = ImportMerge.plan(listOf(combined.copy(id = Item.newId(), notes = "", favorite = false), aws), vault, now = 5)
+        assertEquals(listOf(LoginKind.TOTP, LoginKind.PASSKEY), plan.added.map { it.kind })
+        assertTrue(plan.updated.isEmpty())
+        assertEquals(2, plan.unchanged)
+    }
     @Test
     fun `authenticator app exports and otpauth lists import as named 2FA logins`() {
         val aegis = """{"version":1,"header":{"slots":null,"params":null},"db":{"version":2,"entries":[

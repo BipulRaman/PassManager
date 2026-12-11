@@ -2,6 +2,7 @@ package `in`.bipul.passman.autofill
 
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
+import `in`.bipul.passman.vault.LoginKind
 
 /**
  * Where autofill was asked to fill: a website ([webDomain]) or else an app ([packageName]).
@@ -35,9 +36,9 @@ data class FillTarget(val packageName: String, val webDomain: String?, val brows
 /** Which logins belong on a [FillTarget]. */
 class LoginMatcher(private val suffixes: PublicSuffixes) {
 
-    /** 2: the exact website or app; 1: the same website (another host of it); 0: no. */
+    /** 2: the exact website or app; 1: the same website (another host of it); 0: no. Only password logins fill. */
     fun score(item: Item, target: FillTarget): Int {
-        if (item.type != ItemType.LOGIN || item.inTrash) return 0
+        if (item.type != ItemType.LOGIN || item.inTrash || item.kind != LoginKind.PASSWORD) return 0
         var best = 0
         for (uri in item.login.uris) {
             val score = if (target.webDomain != null) {

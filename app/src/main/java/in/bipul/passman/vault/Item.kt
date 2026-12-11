@@ -94,6 +94,9 @@ data class Identity(
 /**
  * One thing kept in the vault. Every item has the parts of all types, but only the part for its
  * [type] is used and stored ([login], [card] or [identity]); a secure note is just [notes].
+ *
+ * A login holds one kind of credential ([kind]): a password, a 2FA code, or a passkey. They're never
+ * combined in one entry, even for the same account ([separated]).
  */
 data class Item(
     val id: String = newId(),
@@ -125,7 +128,53 @@ data class Item(
     fun sameContent(other: Item): Boolean =
         normalized().copy(id = "", created = 0, updated = 0, deleted = 0) == other.normalized().copy(id = "", created = 0, updated = 0, deleted = 0)
 
+    /** The credential a login holds (for other types: [LoginKind.PASSWORD], unused). */
+    val kind: LoginKind
+        get() = when {
+            type != ItemType.LOGIN -> LoginKind.PASSWORD
+            login.passkeys.isNotEmpty() -> LoginKind.PASSKEY
+            login.totp.isNotBlank() && login.password.isEmpty() -> LoginKind.TOTP
+            else -> LoginKind.PASSWORD
+        }
+
+    /**
+     * This item as separate entries, one credential each: a login holding a password, a 2FA code
+     * and passkeys becomes a password login, a 2FA code, and one entry per passkey, all with the
+     * same websites and account. The first keeps this item's ID, notes, custom fields and star.
+     * Anything else (and a login with one credential) comes back as it is.
+     */
+    fun separated(): List<Item> {
+        if (type != ItemType.LOGIN) return listOf(this)
+        val l = login
+        val hasPassword = l.password.isNotEmpty() || l.history.isNotEmpty()
+        val hasTotp = l.totp.isNotBlank()
+        if ((if (hasPassword) 1 else 0) + (if (hasTotp) 1 else 0) + l.passkeys.size <= 1) return listOf(this)
+        val parts = mutableListOf<Item>()
+        fun part(name: String, login: Login) = Item(
+            type = ItemType.LOGIN,
+            name = name,
+            folder = folder,
+            login = login,
+            created = created,
+            updated = updated,
+            deleted = deleted,
+        )
+        if (hasPassword) parts += part(name, l.copy(totp = "", passkeys = emptyList()))
+        if (hasTotp) parts += part(name, Login(username = l.username, uris = l.uris, totp = l.totp))
+        for (p in l.passkeys) {
+            parts += part(
+                p.rpName.ifBlank { name },
+                Login(username = p.userName.ifBlank { l.username }, uris = l.uris.ifEmpty { listOf("https://" + p.rpId) }, passkeys = listOf(p)),
+            )
+        }
+        parts[0] = parts[0].copy(id = id, notes = notes, fields = fields, favorite = favorite)
+        return parts
+    }
+
     companion object {
         fun newId(): String = UUID.randomUUID().toString()
     }
 }
+
+/** What a login holds: PassManager keeps passwords, 2FA codes and passkeys in separate entries. */
+enum class LoginKind { PASSWORD, TOTP, PASSKEY }

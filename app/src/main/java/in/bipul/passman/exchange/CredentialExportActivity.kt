@@ -218,7 +218,7 @@ private fun ConfirmExport(
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (e.items == 0) Text(stringResource(R.string.exchange_export_nothing))
-                    if (e.logins > 0) Text("• " + pluralStringResource(R.plurals.count_logins, e.logins, e.logins))
+                    if (e.logins > 0) Text("• " + pluralStringResource(R.plurals.count_passwords, e.logins, e.logins))
                     if (e.passkeys > 0) Text("• " + pluralStringResource(R.plurals.count_passkeys, e.passkeys, e.passkeys))
                     if (e.codes > 0) Text("• " + pluralStringResource(R.plurals.count_codes, e.codes, e.codes))
                     if (e.cards > 0) Text("• " + pluralStringResource(R.plurals.count_cards, e.cards, e.cards))

@@ -44,8 +44,8 @@ object CredentialExchange {
         /** No app on the phone offers its credentials. */
         data object NothingOffered : ImportOutcome
 
-        /** The transfer couldn't run (Google Play services missing or too old, or a bad payload). */
-        data object Failed : ImportOutcome
+        /** The transfer couldn't run (Google Play services missing or too old, or a bad payload); [reason] says why. */
+        data class Failed(val reason: String) : ImportOutcome
     }
 
     /** How long another app may come and copy PassManager's credentials after the user allows it. */
@@ -71,12 +71,12 @@ object CredentialExchange {
     } catch (e: ImportCredentialsNoExportOptionException) {
         ImportOutcome.NothingOffered
     } catch (e: ImportCredentialsException) {
-        ImportOutcome.Failed
+        ImportOutcome.Failed(reason(e.type, e.errorMessage))
     } catch (e: JSONException) {
-        ImportOutcome.Failed
+        ImportOutcome.Failed(reason(e.javaClass.simpleName, e.message))
     } catch (e: RuntimeException) {
         // No Google Play services (or a version without credential transfer).
-        ImportOutcome.Failed
+        ImportOutcome.Failed(reason(e.javaClass.simpleName, e.message))
     }
 
     /** When the current offer to other apps ends, or 0 if PassManager isn't offering its credentials. */
@@ -85,11 +85,14 @@ object CredentialExchange {
         return if (until > System.currentTimeMillis()) until else 0L
     }
 
-    /** Lets other password managers on the phone ask to copy PassManager's credentials, for [OFFER_MILLIS]. */
-    suspend fun offer(context: Context): Boolean {
+    /**
+     * Lets other password managers on the phone ask to copy PassManager's credentials, for
+     * [OFFER_MILLIS]. Null when it worked; otherwise why it didn't.
+     */
+    suspend fun offer(context: Context): String? {
         val id = Base64Url.encode(ByteArray(32).also(random::nextBytes))
         val until = System.currentTimeMillis() + OFFER_MILLIS
-        val icon = ContextCompat.getDrawable(context, R.mipmap.ic_launcher)?.toBitmap(96, 96) ?: return false
+        val icon = ContextCompat.getDrawable(context, R.mipmap.ic_launcher)?.toBitmap(96, 96) ?: return "No app icon"
         val entry = ExportEntry(
             id,
             context.getString(R.string.app_name),
@@ -100,13 +103,17 @@ object CredentialExchange {
         return try {
             ProviderEventsManager.create(context).registerExport(RegisterExportRequest.create(context, listOf(entry)))
             prefs(context).edit { putString(KEY_ID, id).putLong(KEY_UNTIL, until) }
-            true
+            null
         } catch (e: RegisterExportException) {
-            false
+            reason(e.type, e.errorMessage)
         } catch (e: RuntimeException) {
-            false
+            reason(e.javaClass.simpleName, e.message)
         }
     }
+
+    /** What went wrong, for the error dialog: the error's kind (the library's type names survive R8) and message. */
+    private fun reason(kind: String, message: String?): String =
+        listOfNotNull(kind.substringAfterLast('.').takeIf { it.isNotBlank() }, message?.takeIf { it.isNotBlank() }).joinToString(": ")
 
     /** Stops offering PassManager's credentials to other apps. */
     suspend fun withdraw(context: Context) {

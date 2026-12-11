@@ -7,6 +7,7 @@ import `in`.bipul.passman.vault.Identity
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
 import `in`.bipul.passman.vault.Login
+import `in`.bipul.passman.vault.LoginKind
 import `in`.bipul.passman.vault.OldPassword
 
 /**
@@ -21,21 +22,22 @@ import `in`.bipul.passman.vault.OldPassword
  *   date), the later one wins.
  * A newer (or undated) import replaces the entry's details, keeping anything it leaves empty and
  * moving the replaced password into the history. A stale one only fills in what the entry lacks
- * (a 2FA code, a passkey, a website…) and never overwrites newer values.
+ * (a website, a username…) and never overwrites newer values.
+ *
+ * Passwords, 2FA codes and passkeys stay separate entries: imported logins combining them are split
+ * first ([Item.separated]), and an entry only ever matches one of the same kind.
  */
 object ImportMerge {
 
     class Plan(
         /** Items new to the vault. */
         val added: List<Item>,
-        /** Vault entries with newer details, filled gaps, or a 2FA code joined to them, in their updated form. */
+        /** Vault entries with newer details or filled gaps, in their updated form. */
         val updated: List<Item>,
         /** Imported items already in the vault as they are. */
         val unchanged: Int,
         /** Imported items older than the vault's copy, so the vault's version is kept. */
         val stale: Int,
-        /** Of [updated], those that only got a 2FA code from a code-only import. */
-        val linkedCodes: Int,
     ) {
         val changes: Int get() = added.size + updated.size
     }
@@ -52,7 +54,7 @@ object ImportMerge {
         val added = mutableListOf<Item>()
         var unchanged = 0
         var stale = 0
-        for (incoming in imported.filter { !it.inTrash }) {
+        for (incoming in imported.filter { !it.inTrash }.flatMap(Item::separated)) {
             val match = find(incoming, current.values, added)
             when {
                 match == null -> added += incoming
@@ -76,29 +78,21 @@ object ImportMerge {
                 }
             }
         }
-        // 2FA codes on their own join the login of their service, or are skipped if already in the vault.
-        val codes = TotpImport.plan(added, current.values.toList())
-        val updated = LinkedHashMap<String, Item>()
-        changed.forEach { updated[it] = current.getValue(it) }
-        codes.updated.forEach { updated[it.id] = it }
-        return Plan(codes.added, updated.values.toList(), unchanged + codes.skipped, stale, codes.linked)
+        return Plan(added, changed.map { current.getValue(it) }, unchanged, stale)
     }
 
-    /** Whether [a] and [b] are the same entry, whatever their details: the vault keeps one of them. */
+    /**
+     * Whether [a] and [b] are the same entry, whatever their details: the vault keeps one of them.
+     * Logins only match logins of the same kind: a password the same account on the same site, a 2FA
+     * code the same secret, a passkey the same credential.
+     */
     fun sameEntry(a: Item, b: Item): Boolean {
-        if (a.type != b.type) return false
+        if (a.type != b.type || a.kind != b.kind) return false
         return when (a.type) {
-            ItemType.LOGIN -> {
-                val ids = a.login.passkeys.map { it.credentialId }.toSet()
-                if (ids.isNotEmpty() && b.login.passkeys.any { it.credentialId in ids }) return true
-                if (user(a) != user(b)) return false
-                val sitesA = sites(a)
-                val sitesB = sites(b)
-                when {
-                    sitesA.isNotEmpty() && sitesB.isNotEmpty() -> sitesA.any { it in sitesB }
-                    sitesA.isEmpty() && sitesB.isEmpty() -> title(a) == title(b) && title(a).isNotEmpty()
-                    else -> false
-                }
+            ItemType.LOGIN -> when (a.kind) {
+                LoginKind.PASSKEY -> a.login.passkeys.any { p -> b.login.passkeys.any { it.credentialId == p.credentialId } }
+                LoginKind.TOTP -> TotpImport.secretKey(a.login.totp)?.let { it == TotpImport.secretKey(b.login.totp) } == true
+                LoginKind.PASSWORD -> samePasswordLogin(a, b)
             }
             ItemType.CARD -> digits(a).isNotEmpty() && digits(a) == digits(b)
             ItemType.IDENTITY -> {
@@ -107,6 +101,18 @@ object ImportMerge {
                     a.identity.email.trim().equals(b.identity.email.trim(), ignoreCase = true)
             }
             ItemType.NOTE -> title(a).isNotEmpty() && title(a) == title(b) && (title(a) != "untitled" || a.notes == b.notes)
+        }
+    }
+
+    /** The same account (username) on the same website or app (or, without any, under the same name). */
+    private fun samePasswordLogin(a: Item, b: Item): Boolean {
+        if (user(a) != user(b)) return false
+        val sitesA = sites(a)
+        val sitesB = sites(b)
+        return when {
+            sitesA.isNotEmpty() && sitesB.isNotEmpty() -> sitesA.any { it in sitesB }
+            sitesA.isEmpty() && sitesB.isEmpty() -> title(a) == title(b) && title(a).isNotEmpty()
+            else -> false
         }
     }
 
@@ -170,6 +176,7 @@ object ImportMerge {
     private fun pick(fresh: Boolean, ours: String, theirs: String): String =
         if (fresh) theirs.ifBlank { ours } else ours.ifBlank { theirs }
 
+    /** Both are the same kind of login; its 2FA code or passkey is its identity, so only the rest can change. */
     private fun mergeLogin(old: Login, theirs: Login, fresh: Boolean, now: Long): Login {
         val password = pick(fresh, old.password, theirs.password)
         val history = buildList {
@@ -180,23 +187,13 @@ object ImportMerge {
             .sortedByDescending { it.replaced }
             .distinctBy { it.password }
             .take(Login.HISTORY_SIZE)
-        val totp = when {
-            theirs.totp.isBlank() -> old.totp
-            old.totp.isBlank() -> theirs.totp.trim()
-            TotpImport.secretKey(old.totp) == TotpImport.secretKey(theirs.totp) -> old.totp
-            fresh -> theirs.totp.trim()
-            else -> old.totp
-        }
         val known = old.uris.mapNotNull(::siteOf).toSet()
         val uris = old.uris + theirs.uris.filter { uri -> siteOf(uri)?.let { it !in known } ?: (uri !in old.uris) }.distinct()
-        val passkeyIds = old.passkeys.map { it.credentialId }.toSet()
         return old.copy(
             username = old.username.ifBlank { theirs.username },
             password = password,
             uris = uris,
-            totp = totp,
             history = history,
-            passkeys = old.passkeys + theirs.passkeys.filter { it.credentialId !in passkeyIds },
         )
     }
 

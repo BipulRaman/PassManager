@@ -90,7 +90,7 @@
     <string name="lock_now">Lock now</string>
     <string name="favorites">Favourites</string>
     <string name="filter_all">All</string>
-    <string name="filter_logins">Logins</string>
+    <string name="filter_logins">Passwords</string>
     <string name="filter_passkeys">Passkeys</string>
     <string name="filter_totp">2FA</string>
     <string name="filter_notes">Notes</string>
@@ -116,6 +116,11 @@
 
     <!-- Item types -->
     <string name="type_login">Login</string>
+    <string name="kind_password">Password</string>
+    <string name="kind_totp">2FA code</string>
+    <string name="kind_passkey">Passkey</string>
+    <string name="related_title">Also for this account</string>
+    <string name="totp_add_separate">Add a 2FA code for this site</string>
     <string name="type_note">Secure note</string>
     <string name="type_card">Card</string>
     <string name="type_identity">Identity</string>
@@ -216,8 +221,8 @@
     <string name="auth_tap_to_copy">Tap any code to copy</string>
     <string name="auth_open_item">Open login</string>
     <string name="auth_save_title">Save 2FA code</string>
-    <string name="auth_save_where">Attach to an existing login or save a new one</string>
-    <string name="auth_create_new">Save as a new login</string>
+    <string name="auth_already_saved">This 2FA code is already in your vault, as “%1$s”.</string>
+    <string name="auth_separate_note">Saved as its own 2FA entry: passwords, 2FA codes and passkeys are always kept separate.</string>
     <string name="auth_saved">2FA code saved</string>
     <string name="auth_service_name">Service name</string>
     <string name="auth_account_optional">Account (optional)</string>
@@ -225,15 +230,7 @@
     <string name="auth_open_tab">Open 2FA tab</string>
     <string name="auth_file">Import from another authenticator</string>
     <string name="auth_file_text">An export file from Aegis, 2FAS, Ente Auth, Proton Authenticator, andOTP, FreeOTP+, LastPass Authenticator or Bitwarden Authenticator</string>
-    <string name="auth_import_into">into %1$s</string>
-    <string name="auth_import_new">new</string>
-    <string name="auth_misplaced_title">Some 2FA codes are in the wrong login</string>
-    <string name="auth_misplaced_text">An earlier import put them in logins for other websites because they share an email address.</string>
-    <string name="auth_misplaced_review">Review</string>
-    <string name="auth_misplaced_dialog_text">Each code is listed with the login it\'s in now. Move the ones you tick to logins of their own, named after their service.</string>
-    <string name="auth_misplaced_move">Move to own logins</string>
-    <string name="auth_misplaced_keep">Keep as they are</string>
-    <string name="auth_misplaced_in">in %1$s</string>
+
 
     <!-- Passkeys & Credential Manager -->
     <string name="passkeys">Passkeys</string>
@@ -247,8 +244,7 @@
     <string name="passkey_delete_text">You won\'t be able to sign in to %1$s with this passkey any more. Make sure you have another way into your account first.</string>
     <string name="passkey_deleted">Passkey deleted</string>
     <string name="passkey_create_title">Save passkey</string>
-    <string name="passkey_save_where">Save to</string>
-    <string name="passkey_create_new_login">Create a new login</string>
+
     <string name="passkey_save_button">Save passkey</string>
     <string name="passkey_saved">Passkey saved in PassManager</string>
     <string name="passkey_signin_title">Sign in with passkey</string>
@@ -284,6 +280,7 @@
     <string name="exchange_note">Copies go straight from app to app on this phone through Android\'s credential transfer (in Google Play services). PassManager itself never goes online.</string>
     <string name="exchange_nothing_offered">No app on this phone offers its passwords to copy. Update Google Password Manager (Google Play services) or your other password manager, then try again.</string>
     <string name="exchange_failed">The transfer couldn\'t start. It needs Google Play services 26.21 or newer, and a password manager that supports Android\'s credential transfer.</string>
+    <string name="exchange_detail">Details: %1$s</string>
     <string name="exchange_offer_text">1. Tap Allow: for 30 minutes, PassManager appears when another app imports from this phone.\n2. Open the other app\'s import: in Google Password Manager, Settings → Import passwords and passkeys; in Bitwarden, Settings → Vault → Import items.\n3. Pick PassManager there, and confirm here with your master password.</string>
     <string name="exchange_offer_allow">Allow for 30 minutes</string>
     <string name="exchange_offered_until">Other apps can copy from PassManager until %1$s.</string>
@@ -514,25 +511,13 @@
         <item quantity="one">Found %d authenticator code. Save it to your vault?</item>
         <item quantity="other">Found %d authenticator codes. Save them to your vault?</item>
     </plurals>
-    <plurals name="auth_import_linked">
-        <item quantity="one">%d goes into the login it belongs to.</item>
-        <item quantity="other">%d go into the logins they belong to.</item>
-    </plurals>
     <plurals name="auth_import_known">
         <item quantity="one">%d is already in your vault and is left out.</item>
         <item quantity="other">%d are already in your vault and are left out.</item>
     </plurals>
-    <plurals name="auth_misplaced_moved">
-        <item quantity="one">Moved %d 2FA code to its own login</item>
-        <item quantity="other">Moved %d 2FA codes to their own logins</item>
-    </plurals>
-    <plurals name="import_codes_linked">
-        <item quantity="one">%d 2FA code goes into the login it belongs to.</item>
-        <item quantity="other">%d 2FA codes go into the logins they belong to.</item>
-    </plurals>
-    <plurals name="count_logins">
-        <item quantity="one">%d login</item>
-        <item quantity="other">%d logins</item>
+    <plurals name="count_passwords">
+        <item quantity="one">%d password</item>
+        <item quantity="other">%d passwords</item>
     </plurals>
     <plurals name="count_passkeys">
         <item quantity="one">%d passkey</item>

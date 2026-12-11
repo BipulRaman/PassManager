@@ -65,6 +65,9 @@ class Exchange internal constructor(private val scope: CoroutineScope, private v
     /** A message to show in a dialog (a string resource), after a transfer couldn't run. */
     internal var notice by mutableStateOf<Int?>(null)
 
+    /** What exactly went wrong, shown under [notice]. */
+    internal var detail by mutableStateOf<String?>(null)
+
     /** The "copy to another app" dialog is open. */
     internal var offering by mutableStateOf(false)
 
@@ -94,8 +97,14 @@ fun rememberExchange(transfer: Transfer): Exchange {
             when (val result = CredentialExchange.importFrom(host)) {
                 is CredentialExchange.ImportOutcome.Items -> transfer.show(ImportSource.CREDENTIAL_EXCHANGE, result.items, null, result.from)
                 CredentialExchange.ImportOutcome.Cancelled -> Unit
-                CredentialExchange.ImportOutcome.NothingOffered -> self.notice = R.string.exchange_nothing_offered
-                CredentialExchange.ImportOutcome.Failed -> self.notice = R.string.exchange_failed
+                CredentialExchange.ImportOutcome.NothingOffered -> {
+                    self.detail = null
+                    self.notice = R.string.exchange_nothing_offered
+                }
+                is CredentialExchange.ImportOutcome.Failed -> {
+                    self.detail = result.reason
+                    self.notice = R.string.exchange_failed
+                }
             }
         }
         self
@@ -114,7 +123,15 @@ fun ExchangeDialogs(exchange: Exchange) {
             onDismissRequest = { exchange.notice = null },
             icon = { PassIcon(R.drawable.ic_warning, null) },
             title = { Text(stringResource(R.string.exchange_section)) },
-            text = { Text(stringResource(text)) },
+            text = {
+                Column {
+                    Text(stringResource(text))
+                    exchange.detail?.let {
+                        Spacer(Modifier.height(12.dp))
+                        Text(stringResource(R.string.exchange_detail, it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            },
             confirmButton = { TextButton(onClick = { exchange.notice = null }) { Text(stringResource(R.string.ok)) } },
         )
     }
@@ -148,14 +165,14 @@ fun ExchangeDialogs(exchange: Exchange) {
                         onClick = {
                             working = true
                             scope.launch {
-                                val ok = CredentialExchange.offer(context)
+                                val problem = CredentialExchange.offer(context)
                                 working = false
                                 exchange.offeredUntil = CredentialExchange.offeredUntil(context)
-                                if (ok) {
-                                    exchange.offering = false
+                                exchange.offering = false
+                                if (problem == null) {
                                     app.say(ready)
                                 } else {
-                                    exchange.offering = false
+                                    exchange.detail = problem
                                     exchange.notice = R.string.exchange_failed
                                 }
                             }

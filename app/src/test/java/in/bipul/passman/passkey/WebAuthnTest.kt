@@ -187,7 +187,7 @@ class WebAuthnTest {
     }
 
     @Test
-    fun `findMatchingPasskeys and findMatchingLogins filter by rpId, allowList, trash and username`() {
+    fun `findMatchingPasskeys filters by rpId, allowList and trash, most recently used first`() {
         val opts = WebAuthn.parseCreateOptions(
             """
             {
@@ -201,9 +201,9 @@ class WebAuthnTest {
         val pk1 = WebAuthn.createPasskey(opts, "https://github.com", now = 100L).passkey.copy(lastUsed = 500L)
         val pk2 = WebAuthn.createPasskey(opts, "https://github.com", now = 200L).passkey.copy(lastUsed = 900L)
         val items = listOf(
-            Item(id = "a", type = ItemType.LOGIN, name = "GitHub Work", login = Login("bob", "pw", listOf("https://github.com"), passkeys = listOf(pk1))),
-            Item(id = "b", type = ItemType.LOGIN, name = "GitHub Personal", login = Login("alice", "pw", listOf("https://gist.github.com"), passkeys = listOf(pk2))),
-            Item(id = "trash", type = ItemType.LOGIN, name = "Deleted", deleted = 1L, login = Login("alice", "pw", passkeys = listOf(pk1))),
+            Item(id = "a", type = ItemType.LOGIN, name = "GitHub Work", login = Login("bob", uris = listOf("https://github.com"), passkeys = listOf(pk1))),
+            Item(id = "b", type = ItemType.LOGIN, name = "GitHub Personal", login = Login("alice", uris = listOf("https://gist.github.com"), passkeys = listOf(pk2))),
+            Item(id = "trash", type = ItemType.LOGIN, name = "Deleted", deleted = 1L, login = Login("alice", passkeys = listOf(pk1))),
             Item(id = "other", type = ItemType.LOGIN, name = "Example", login = Login("alice", "pw", listOf("https://example.com"))),
         )
         val matched = WebAuthn.findMatchingPasskeys(items, "github.com")
@@ -211,8 +211,5 @@ class WebAuthnTest {
 
         val filtered = WebAuthn.findMatchingPasskeys(items, "github.com", allowCredentialIds = setOf(pk1.credentialId))
         assertEquals(listOf(pk1.credentialId), filtered.map { it.second.credentialId })
-
-        val loginMatches = WebAuthn.findMatchingLogins(items, "github.com", "alice", suffixes)
-        assertEquals(listOf("b", "a"), loginMatches.map { it.id })
     }
 }

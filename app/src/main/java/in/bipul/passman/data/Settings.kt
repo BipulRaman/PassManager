@@ -42,8 +42,6 @@ data class Preferences(
     val offerToSave: Boolean = true,
     /** The vault's "Get started" card was closed. */
     val checklistDismissed: Boolean = false,
-    /** 2FA codes the user chose to keep in a login for another service (see the 2FA tab's review). */
-    val keptTotp: Set<String> = emptySet(),
     val generator: GeneratorOptions = GeneratorOptions(),
 )
 
@@ -73,7 +71,6 @@ class Settings(private val prefs: SharedPreferences) {
             allowScreenshots = prefs.getBoolean(SCREENSHOTS, false),
             offerToSave = prefs.getBoolean(OFFER_TO_SAVE, true),
             checklistDismissed = prefs.getBoolean(CHECKLIST_DISMISSED, false),
-            keptTotp = prefs.getStringSet(KEPT_TOTP, null)?.toSet().orEmpty(),
             generator = GeneratorOptions(
                 mode = enumOr(prefs.getString(GEN_MODE, null), GeneratorMode.PASSWORD),
                 length = prefs.getInt(GEN_LENGTH, g.length).coerceIn(GeneratorOptions.MIN_LENGTH, GeneratorOptions.MAX_LENGTH),
@@ -99,7 +96,7 @@ class Settings(private val prefs: SharedPreferences) {
             putBoolean(SCREENSHOTS, p.allowScreenshots)
             putBoolean(OFFER_TO_SAVE, p.offerToSave)
             putBoolean(CHECKLIST_DISMISSED, p.checklistDismissed)
-            putStringSet(KEPT_TOTP, p.keptTotp)
+            remove(KEPT_TOTP)
             val g = p.generator
             putString(GEN_MODE, g.mode.name)
             putInt(GEN_LENGTH, g.length)
@@ -126,6 +123,8 @@ class Settings(private val prefs: SharedPreferences) {
         const val SCREENSHOTS = "allow_screenshots"
         const val OFFER_TO_SAVE = "offer_to_save"
         const val CHECKLIST_DISMISSED = "checklist_dismissed"
+
+        /** v1.2.0's "keep this 2FA code in that login" choices; gone now that codes are never in logins. */
         const val KEPT_TOTP = "kept_totp"
         const val GEN_MODE = "gen_mode"
         const val GEN_LENGTH = "gen_length"
