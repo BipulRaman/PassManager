@@ -34,6 +34,7 @@ import `in`.bipul.passman.ui.lock.UnreadableScreen
 import `in`.bipul.passman.ui.settings.AboutScreen
 import `in`.bipul.passman.ui.settings.BackupScreen
 import `in`.bipul.passman.ui.settings.ChangePasswordScreen
+import `in`.bipul.passman.ui.settings.PasskeysScreen
 import `in`.bipul.passman.ui.settings.TrashScreen
 import `in`.bipul.passman.ui.theme.LocalDarkTheme
 import `in`.bipul.passman.ui.theme.PassTheme
@@ -107,6 +108,7 @@ private fun OpenVault(app: PassManagerApp, state: VaultState.Open, prefs: Prefer
                     Screen.ChangePassword -> ChangePasswordScreen()
                     Screen.About -> AboutScreen()
                     Screen.Health -> HealthScreen(state)
+                    Screen.Passkeys -> PasskeysScreen(state)
                 }
             }
         }

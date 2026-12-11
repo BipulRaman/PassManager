@@ -52,6 +52,11 @@ sealed interface Screen {
     data object Health : Screen {
         override val key = "health"
     }
+
+    /** Passkeys: the phone's passkey provider, copying to and from other apps, and the vault's passkeys. */
+    data object Passkeys : Screen {
+        override val key = "passkeys"
+    }
 }
 
 enum class Tab { VAULT, AUTHENTICATOR, GENERATOR, SETTINGS }

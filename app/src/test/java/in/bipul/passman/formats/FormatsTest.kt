@@ -1,14 +1,19 @@
 package `in`.bipul.passman.formats
 
 import `in`.bipul.passman.crypto.KdfParams
+import `in`.bipul.passman.otp.Base32
+import `in`.bipul.passman.otp.OtpSecret
+import `in`.bipul.passman.vault.Card
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
 import `in`.bipul.passman.vault.Login
+import `in`.bipul.passman.vault.OldPassword
 import `in`.bipul.passman.vault.Vault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -214,11 +219,132 @@ class FormatsTest {
     }
 
     @Test
-    fun `Duplicates matches same login across name and www differences`() {
+    fun `sameEntry matches the same account across name and www differences`() {
         val a = Item(type = ItemType.LOGIN, name = "GitHub", login = Login("Alice", "pw", listOf("https://www.github.com/login")))
-        val b = Item(type = ItemType.LOGIN, name = "My GitHub", login = Login("alice", "pw", listOf("https://github.com")))
+        val b = Item(type = ItemType.LOGIN, name = "My GitHub", login = Login("alice", "pw2", listOf("https://github.com")))
         val c = Item(type = ItemType.LOGIN, name = "GitHub", login = Login("bob", "pw", listOf("https://github.com")))
-        assertEquals(Duplicates.key(a), Duplicates.key(b))
-        assertNotEquals(Duplicates.key(a), Duplicates.key(c))
+        assertTrue(ImportMerge.sameEntry(a, b))
+        assertFalse(ImportMerge.sameEntry(a, c))
+        assertTrue(ImportMerge.sameEntry(Item(type = ItemType.CARD, name = "x", card = Card(number = "4111 1111 1111 1111")), Item(type = ItemType.CARD, name = "y", card = Card(number = "4111111111111111"))))
+    }
+
+    @Test
+    fun `incremental import updates entries with newer details, keeps newer vault copies, and adds only what's new`() {
+        val vault = listOf(
+            Item(id = "gh", type = ItemType.LOGIN, name = "GitHub", login = Login("alice", "old-pw", listOf("https://github.com")), created = 1_000, updated = 1_000),
+            Item(id = "mail", type = ItemType.LOGIN, name = "Mail", login = Login("me", "same", listOf("https://mail.example")), updated = 1_000),
+            Item(id = "bank", type = ItemType.LOGIN, name = "Bank", login = Login("me", "bank-now", listOf("https://bank.example"), history = listOf(OldPassword("bank-old", 500))), updated = 500),
+            Item(id = "shop", type = ItemType.LOGIN, name = "Shop", login = Login("me", "shop-now", listOf("https://shop.example")), updated = 9_000),
+            Item(id = "wiki", type = ItemType.LOGIN, name = "Wiki", login = Login("me", "wiki-1", listOf("https://wiki.example")), updated = 9_000),
+        )
+        // A CSV export made at t=3000: every row is dated by the file.
+        val csv = """
+            name,url,username,password,totp
+            GitHub,https://www.github.com/login,alice,new-pw,
+            GitHub,https://github.com,alice,new-pw,
+            Mail,https://mail.example,me,same,
+            Bank,https://bank.example,me,bank-old,
+            Shop,https://shop.example,me,shop-older,JBSWY3DPEHPK3PXP
+            New,https://new.example,me,fresh,
+        """.trimIndent()
+        val imported = (Importer.read(csv.toByteArray(), exported = 3_000L) as ImportResult.Items).items
+        // An older copy whose history shows it replaced the vault's password is still the newer one.
+        val wiki = Item(type = ItemType.LOGIN, name = "Wiki", login = Login("me", "wiki-2", listOf("https://wiki.example"), history = listOf(OldPassword("wiki-1", 100))), updated = 100)
+
+        val plan = ImportMerge.plan(imported + wiki, vault, now = 10_000L)
+        assertEquals(listOf("New"), plan.added.map { it.name })
+        assertEquals(setOf("gh", "shop", "wiki"), plan.updated.map { it.id }.toSet())
+        assertEquals(2, plan.unchanged) // Mail, and GitHub's second row
+        assertEquals(1, plan.stale) // Bank: its imported password is one the vault already replaced
+
+        val gh = plan.updated.single { it.id == "gh" }
+        assertEquals("new-pw", gh.login.password)
+        assertEquals(listOf("old-pw"), gh.login.history.map { it.password })
+        assertEquals(listOf("https://github.com"), gh.login.uris)
+        assertEquals("GitHub", gh.name)
+        assertEquals(3_000L, gh.updated)
+
+        // Stale by date: the vault's newer password stays; only the missing 2FA code is filled in.
+        val shop = plan.updated.single { it.id == "shop" }
+        assertEquals("shop-now", shop.login.password)
+        assertEquals("JBSWY3DPEHPK3PXP", shop.login.totp)
+        assertEquals(9_000L, shop.updated)
+
+        assertEquals("wiki-2", plan.updated.single { it.id == "wiki" }.login.password)
+        assertEquals(ImportMerge.Freshness.STALE, ImportMerge.freshness(vault[2], imported.single { it.name == "Bank" }))
+
+        // "Only add new" leaves every vault entry as it is.
+        val onlyNew = ImportMerge.plan(imported, vault, updateExisting = false, now = 10_000L)
+        assertEquals(1, onlyNew.added.size)
+        assertTrue(onlyNew.updated.isEmpty())
+
+        // The same file again, after importing it: nothing left to do.
+        val after = vault.map { old -> plan.updated.firstOrNull { it.id == old.id } ?: old } + plan.added
+        val again = ImportMerge.plan(imported, after, now = 20_000L)
+        assertEquals(0, again.changes)
+    }
+
+    @Test
+    fun `2FA codes join only their own service's login, never one that just shares an email`() {
+        val amazon = Item(type = ItemType.LOGIN, name = "amazon.in", login = Login("me@example.com", "pw", listOf("https://www.amazon.in")))
+        val github = Item(type = ItemType.LOGIN, name = "Work", login = Login("me@example.com", "pw", listOf("https://github.com/login")))
+        val vault = listOf(amazon, github)
+        fun code(issuer: String, account: String) = OtpSecret("12345678901234567890".toByteArray(), issuer = issuer, account = account)
+
+        assertNull(TotpImport.findLoginFor(code("Microsoft", "me@example.com"), vault))
+        assertNull(TotpImport.findLoginFor(code("", "me@example.com"), vault))
+        assertEquals(github, TotpImport.findLoginFor(code("GitHub", "me@example.com"), vault))
+        assertEquals(github, TotpImport.findLoginFor(code("github.com", ""), vault))
+        assertNull(TotpImport.findLoginFor(code("GitHub", "someone-else"), vault))
+        val github2 = github.copy(id = "other", login = github.login.copy(username = "me2@example.com"))
+        assertNull(TotpImport.findLoginFor(code("GitHub", ""), vault + github2))
+        assertEquals(github2, TotpImport.findLoginFor(code("GitHub", "me2@example.com"), vault + github2))
+
+        val known = Item(type = ItemType.LOGIN, name = "AWS", login = Login("ops", "", totp = "JBSWY3DPEHPK3PXP"))
+        val imported = listOf(
+            TotpImport.itemFor(OtpSecret(Base32.decode("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")!!, issuer = "GitHub", account = "me@example.com")),
+            TotpImport.itemFor(OtpSecret(Base32.decode("MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U")!!, issuer = "Microsoft", account = "me@example.com")),
+            TotpImport.itemFor(OtpSecret(Base32.decode("JBSWY3DPEHPK3PXP")!!, issuer = "Amazon Web Services", account = "ops")),
+        )
+        val plan = TotpImport.plan(imported, vault + known)
+        assertEquals(1, plan.skipped)
+        assertEquals(listOf("Work"), plan.updated.map { it.name })
+        assertTrue(plan.updated.single().login.totp.contains("issuer=GitHub"))
+        assertEquals("pw", plan.updated.single().login.password)
+        assertEquals(listOf("Microsoft"), plan.added.map { it.name })
+        assertEquals("me@example.com", plan.added.single().login.username)
+    }
+
+    @Test
+    fun `authenticator app exports and otpauth lists import as named 2FA logins`() {
+        val aegis = """{"version":1,"header":{"slots":null,"params":null},"db":{"version":2,"entries":[
+            {"type":"totp","name":"alice@example.com","issuer":"GitHub","info":{"secret":"JBSWY3DPEHPK3PXP","algo":"SHA256","digits":8,"period":30}},
+            {"type":"hotp","name":"counter","issuer":"Old","info":{"secret":"JBSWY3DPEHPK3PXP","algo":"SHA1","digits":6,"counter":1}},
+            {"type":"steam","name":"gamer","issuer":"Steam","info":{"secret":"JBSWY3DPEHPK3PXP","algo":"SHA1","digits":5,"period":30}}]}}"""
+        val aegisCodes = (TotpImport.readFile(aegis) as TotpImport.FileResult.Codes).secrets
+        assertEquals(listOf("GitHub", "Steam"), aegisCodes.map { it.issuer })
+        assertEquals("SHA256", aegisCodes[0].algorithm)
+        assertEquals(8, aegisCodes[0].digits)
+        assertEquals("STEAM", aegisCodes[1].algorithm)
+        assertEquals(TotpImport.FileResult.Encrypted, TotpImport.readFile("""{"version":1,"header":{"slots":[{}]},"db":"c2VjcmV0"}"""))
+
+        val twoFas = """{"services":[{"name":"Dropbox","secret":"JBSWY3DPEHPK3PXP","otp":{"account":"bob","digits":6,"period":30,"algorithm":"SHA1","tokenType":"TOTP"}}],"schemaVersion":4}"""
+        val dropbox = (TotpImport.readFile(twoFas) as TotpImport.FileResult.Codes).secrets.single()
+        assertEquals("Dropbox", dropbox.issuer)
+        assertEquals("bob", dropbox.account)
+
+        val andOtp = """[{"secret":"JBSWY3DPEHPK3PXP","issuer":"Slack","label":"carol","digits":6,"type":"TOTP","algorithm":"SHA1","period":30}]"""
+        assertEquals("Slack", (TotpImport.readFile(andOtp) as TotpImport.FileResult.Codes).secrets.single().issuer)
+
+        val list = "otpauth://totp/Ente:dave?secret=JBSWY3DPEHPK3PXP&issuer=Ente\notpauth://totp/Proton%20Mail:erin?secret=GEZDGNBVGY3TQOJQ&issuer=Proton%20Mail\n"
+        val result = Importer.read(list.toByteArray()) as ImportResult.Items
+        assertEquals(ImportSource.AUTHENTICATOR, result.source)
+        assertEquals(listOf("Ente", "Proton Mail"), result.items.map { it.name })
+        assertEquals(listOf("dave", "erin"), result.items.map { it.login.username })
+        assertEquals(ImportResult.EncryptedAuthenticator, Importer.read("""{"servicesEncrypted":"abc","services":[]}""".toByteArray()))
+
+        // A CSV row holding only a 2FA code is kept, named after the code's service.
+        val csv = Importer.read("name,totp\n,otpauth://totp/GitLab:frank?secret=JBSWY3DPEHPK3PXP&issuer=GitLab\n".toByteArray()) as ImportResult.Items
+        assertEquals("GitLab", csv.items.single().name)
     }
 }

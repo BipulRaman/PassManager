@@ -148,6 +148,8 @@ fun HomeScreen(state: VaultState.Open, prefs: Preferences) {
                 )
                 Tab.AUTHENTICATOR -> AuthenticatorTab(
                     state = state,
+                    prefs = prefs,
+                    transfer = transfer,
                     openAddSignal = add2faSignal,
                     onAddSignalHandled = { add2faSignal = 0 },
                 )
@@ -172,6 +174,20 @@ fun HomeScreen(state: VaultState.Open, prefs: Preferences) {
                     }),
                 )
                 if (type == ItemType.LOGIN) {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.new_passkey_title)) },
+                        supportingContent = { Text(stringResource(R.string.new_passkey_hint)) },
+                        leadingContent = {
+                            Tile(MaterialTheme.colorScheme.primary, 40.dp) {
+                                PassIcon(R.drawable.ic_passkey, null, Modifier.size(22.dp), tint = Color.White)
+                            }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable(onClick = {
+                            newItem = false
+                            app.nav.push(Screen.Passkeys)
+                        }),
+                    )
                     ListItem(
                         headlineContent = { Text(stringResource(R.string.new_totp_title)) },
                         supportingContent = { Text(stringResource(R.string.new_totp_hint)) },
@@ -273,10 +289,8 @@ private fun VaultTab(
                                     if (passkeys.supported) R.string.passkey_empty_text else R.string.passkey_empty_old_android,
                                 ),
                             ) {
-                                if (passkeys.supported) {
-                                    FilledTonalButton(onClick = passkeys.openSettings) {
-                                        Text(stringResource(R.string.passkey_open_settings))
-                                    }
+                                FilledTonalButton(onClick = { app.nav.push(Screen.Passkeys) }) {
+                                    Text(stringResource(R.string.passkey_open_settings))
                                 }
                             }
                         }

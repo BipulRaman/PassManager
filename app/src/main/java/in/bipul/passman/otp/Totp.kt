@@ -49,20 +49,21 @@ object Totp {
         if (!text.startsWith("otpauth://", ignoreCase = true)) return Base32.decode(text)?.let { OtpSecret(it) }
         val rest = text.substring(10)
         val type = rest.substringBefore('/').lowercase()
-        if (type != "totp") return null
+        if (type != "totp" && type != "steam") return null
         val label = decode(rest.substringAfter('/', "").substringBefore('?'))
         val params = rest.substringAfter('?', "").split('&').mapNotNull {
             val name = it.substringBefore('=').lowercase()
             if (name.isEmpty()) null else name to decode(it.substringAfter('=', ""))
         }.toMap()
         val secret = Base32.decode(params["secret"] ?: return null) ?: return null
+        val issuer = params["issuer"]?.ifBlank { null } ?: label.substringBefore(':', "")
+        val account = label.substringAfter(':').trim()
+        if (type == "steam") return OtpSecret(secret, "STEAM", 5, 30, issuer.trim().ifBlank { "Steam" }, account)
         val algorithm = (params["algorithm"] ?: "SHA1").uppercase().replace("-", "")
         if (algorithm !in setOf("SHA1", "SHA256", "SHA512")) return null
         val digits = params["digits"]?.toIntOrNull() ?: 6
         val period = params["period"]?.toIntOrNull() ?: 30
         if (digits !in 6..8 || period !in 1..3600) return null
-        val issuer = params["issuer"]?.ifBlank { null } ?: label.substringBefore(':', "")
-        val account = label.substringAfter(':').trim()
         return OtpSecret(secret, algorithm, digits, period, issuer.trim(), account)
     }
 

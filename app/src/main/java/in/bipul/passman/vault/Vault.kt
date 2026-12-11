@@ -226,6 +226,23 @@ class Vault(
         contents.copy(items = byId.values.toList())
     }
 
+    /**
+     * An import's outcome in one write: [added] items are new, and each of [updated] (already merged
+     * with the entry it updates, history and dates included) replaces the item with its ID.
+     */
+    suspend fun applyImport(added: List<Item>, updated: List<Item>) = change { contents ->
+        val now = clock()
+        val changes = updated.associateBy { it.id }
+        val kept = contents.items.map { old ->
+            changes[old.id]?.normalized()?.copy(created = old.created, updated = changes.getValue(old.id).updated.takeIf { it > 0 } ?: now) ?: old
+        }
+        val ids = kept.mapTo(HashSet()) { it.id }
+        val fresh = added.filter { it.id !in ids }.map { item ->
+            item.normalized().let { if (it.created == 0L) it.copy(created = now) else it }.let { if (it.updated == 0L) it.copy(updated = now) else it }
+        }
+        contents.copy(items = kept + fresh)
+    }
+
     /** Stops (or, with [never] false, resumes) offering to save logins for [target], a website or app. */
     suspend fun setNeverSave(target: String, never: Boolean) = change { contents ->
         contents.copy(neverSave = if (never) contents.neverSave + target else contents.neverSave - target)

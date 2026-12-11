@@ -107,7 +107,7 @@ class EditState(val original: Item?, val type: ItemType, folder: String) {
         val cleanUris = uris.map { it.trim() }.filter { it.isNotEmpty() }
         val title = name.trim().ifEmpty {
             when (type) {
-                ItemType.LOGIN -> if (cleanUris.isEmpty() && login.username.isBlank()) untitled else Importer.nameFor(cleanUris, login.username.trim())
+                ItemType.LOGIN -> if (cleanUris.isEmpty() && login.username.isBlank() && login.totp.isBlank()) untitled else Importer.nameFor(cleanUris, login.username.trim(), login.totp)
                 ItemType.CARD -> listOf(card.brand.ifBlank { cardBrand(card.number) }, card.number.filter(Char::isDigit).takeLast(4)).filter { it.isNotBlank() }.joinToString(" ").ifEmpty { untitled }
                 ItemType.IDENTITY -> identity.fullName.ifEmpty { untitled }
                 ItemType.NOTE -> untitled

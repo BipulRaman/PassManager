@@ -234,6 +234,20 @@ class VaultTest {
         v2.add(listOf(Item(id = "shared", type = ItemType.NOTE, name = "Newer", notes = "fresh", updated = 5000L)))
         assertEquals("Newer", (v2.current as VaultState.Open).find("shared")?.name)
 
+        // applyImport() stores merged entries as planned (history and dates included) and adds new ones in one write.
+        v2.save(Item(id = "login", type = ItemType.LOGIN, name = "Site", login = Login("me", "old")))
+        val merged = (v2.current as VaultState.Open).find("login")!!.let {
+            it.copy(login = it.login.copy(password = "new", history = listOf(OldPassword("old", 1500L))), updated = 3000L)
+        }
+        v2.applyImport(added = listOf(Item(type = ItemType.NOTE, name = "Brand new", notes = "n")), updated = listOf(merged))
+        val after = (v2.current as VaultState.Open)
+        val login = after.find("login")!!
+        assertEquals("new", login.login.password)
+        assertEquals(listOf("old"), login.login.history.map { it.password })
+        assertEquals(2000L, login.created)
+        assertEquals(3000L, login.updated)
+        assertEquals(2000L, after.contents.items.single { it.name == "Brand new" }.created)
+
         // Erase removes the vault
         v2.erase()
         assertEquals(VaultState.None, v2.current)

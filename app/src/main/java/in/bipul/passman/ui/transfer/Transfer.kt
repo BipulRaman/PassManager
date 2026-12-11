@@ -34,8 +34,8 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import `in`.bipul.passman.R
-import `in`.bipul.passman.formats.Duplicates
 import `in`.bipul.passman.formats.Exporter
+import `in`.bipul.passman.formats.ImportMerge
 import `in`.bipul.passman.formats.ImportResult
 import `in`.bipul.passman.formats.ImportSource
 import `in`.bipul.passman.formats.Importer
@@ -57,8 +57,12 @@ import java.time.LocalDate
 
 enum class ExportFormat { ENCRYPTED, CSV }
 
-internal class Preview(val source: ImportSource, val items: List<Item>, val duplicates: Int, val uri: Uri) {
-    val plain: Boolean get() = source != ImportSource.PASSMANAGER
+/**
+ * An import waiting for the user's go-ahead. [uri] is the file it came from (null for an on-device
+ * transfer from another app, named by [from]).
+ */
+internal class Preview(val source: ImportSource, val items: List<Item>, val uri: Uri?, val from: String? = null) {
+    val plain: Boolean get() = uri != null && source != ImportSource.PASSMANAGER
 }
 
 /** Importing from files and exporting to them: the pickers, the preview and the questions in between. */
@@ -88,7 +92,7 @@ class Transfer internal constructor(
         choosingExport = true
     }
 
-    internal fun read(uri: Uri, tooBig: String, unreadable: String, unknown: String, newer: String, bitwarden: String, reading: String, openOwn: suspend (VaultFile) -> List<Item>?) {
+    internal fun read(uri: Uri, tooBig: String, unreadable: String, unknown: String, newer: String, bitwarden: String, authenticator: String, reading: String, openOwn: suspend (VaultFile) -> List<Item>?) {
         busy = reading
         scope.launch {
             val bytes = withContext(Dispatchers.IO) { readLimited(uri) }
@@ -102,7 +106,8 @@ class Transfer internal constructor(
                 error = tooBig
                 return@launch
             }
-            when (val result = withContext(Dispatchers.Default) { Importer.read(bytes) }) {
+            val exported = withContext(Dispatchers.IO) { fileDate(uri) }
+            when (val result = withContext(Dispatchers.Default) { Importer.read(bytes, exported) }) {
                 is ImportResult.Items -> show(result.source, result.items, uri)
                 is ImportResult.Encrypted -> {
                     val own = openOwn(result.file)
@@ -110,25 +115,31 @@ class Transfer internal constructor(
                 }
                 ImportResult.Newer -> error = newer
                 ImportResult.EncryptedBitwarden -> error = bitwarden
+                ImportResult.EncryptedAuthenticator -> error = authenticator
                 ImportResult.Unknown -> error = unknown
             }
             busy = null
         }
     }
 
-    internal fun show(source: ImportSource, imported: List<Item>, uri: Uri) {
-        val existing = items()
-        val ids = existing.map { it.id }.toHashSet()
-        val keys = existing.map(Duplicates::key).toHashSet()
-        val fresh = imported.filter { !it.inTrash }
-        preview = Preview(source, fresh, fresh.count { it.id in ids || Duplicates.key(it) in keys }, uri)
+    /** Shows the import preview for [imported]. */
+    internal fun show(source: ImportSource, imported: List<Item>, uri: Uri?, from: String? = null) {
+        preview = Preview(source, imported.filter { !it.inTrash }, uri, from)
     }
 
-    internal fun newOnly(p: Preview): List<Item> {
-        val existing = items()
-        val ids = existing.map { it.id }.toHashSet()
-        val keys = existing.map(Duplicates::key).toHashSet()
-        return p.items.filter { it.id !in ids && Duplicates.key(it) !in keys }
+    /**
+     * What importing [p] does: new items added, entries already in the vault updated with newer
+     * details (or left alone when the import is the older copy), 2FA codes joined to their logins.
+     */
+    internal fun plan(p: Preview, updateExisting: Boolean): ImportMerge.Plan = ImportMerge.plan(p.items, items(), updateExisting)
+
+    /** When the picked file was last changed (≈ when it was exported), or 0 if its app doesn't say. */
+    private fun fileDate(uri: Uri): Long = try {
+        context.contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0).coerceAtLeast(0L) else 0L
+        } ?: 0L
+    } catch (e: RuntimeException) {
+        0L
     }
 
     /** Null if the file can't be read; empty if it's too big to be an export. */
@@ -183,11 +194,12 @@ fun rememberTransfer(items: () -> List<Item>): Transfer {
     val unknown = stringResource(R.string.import_unknown)
     val newer = stringResource(R.string.unreadable_newer_text)
     val bitwarden = stringResource(R.string.import_bitwarden_encrypted)
+    val authenticator = stringResource(R.string.import_authenticator_encrypted)
     val reading = stringResource(R.string.import_reading)
     val exportFailed = stringResource(R.string.export_failed)
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            transfer.read(uri, tooBig, unreadable, unknown, newer, bitwarden, reading) { file ->
+            transfer.read(uri, tooBig, unreadable, unknown, newer, bitwarden, authenticator, reading) { file ->
                 app.vault.openBackup(file, null)?.items
             }
         }
@@ -260,47 +272,63 @@ fun TransferDialogs(transfer: Transfer) {
         )
     }
     transfer.preview?.let { p ->
-        val fresh = remember(p) { transfer.newOnly(p) }
-        val counts = p.items.groupingBy { it.type }.eachCount()
+        val full = remember(p) { transfer.plan(p, updateExisting = true) }
+        val onlyNew = remember(p) { transfer.plan(p, updateExisting = false) }
+        val counts = full.added.groupingBy { it.type }.eachCount()
+        val refreshed = full.updated.size - full.linkedCodes
         AlertDialog(
             onDismissRequest = { transfer.preview = null },
             icon = { PassIcon(R.drawable.ic_download, null) },
             title = { Text(stringResource(R.string.import_title)) },
             text = {
                 Column {
-                    Text(stringResource(R.string.import_from, sourceName(p.source)), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(R.string.import_from, p.from ?: sourceName(p.source)), style = MaterialTheme.typography.bodyLarge)
                     Spacer(Modifier.height(12.dp))
                     if (p.items.isEmpty()) {
                         Text(stringResource(R.string.import_nothing))
                     } else {
-                        for (type in ItemType.entries) {
-                            val n = counts[type] ?: continue
-                            Text("• " + pluralStringResource(typePlural(type), n, n), style = MaterialTheme.typography.bodyMedium)
+                        if (full.added.isNotEmpty()) {
+                            Text(stringResource(R.string.import_new_heading), style = MaterialTheme.typography.titleSmall)
+                            for (type in ItemType.entries) {
+                                val n = counts[type] ?: continue
+                                Text("• " + pluralStringResource(typePlural(type), n, n), style = MaterialTheme.typography.bodyMedium)
+                            }
                         }
-                        if (p.duplicates > 0) {
+                        val notes = buildList {
+                            if (refreshed > 0) add(pluralStringResource(R.plurals.import_updated, refreshed, refreshed))
+                            if (full.linkedCodes > 0) add(pluralStringResource(R.plurals.import_codes_linked, full.linkedCodes, full.linkedCodes))
+                            if (full.stale > 0) add(pluralStringResource(R.plurals.import_stale, full.stale, full.stale))
+                            if (full.unchanged > 0) add(pluralStringResource(R.plurals.import_duplicates, full.unchanged, full.unchanged))
+                        }
+                        for (line in notes) {
                             Spacer(Modifier.height(8.dp))
-                            Text(pluralStringResource(R.plurals.import_duplicates, p.duplicates, p.duplicates), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(line, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (full.changes == 0) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(stringResource(R.string.import_up_to_date), style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
             },
             confirmButton = {
-                if (fresh.isNotEmpty()) {
+                if (full.changes > 0) {
                     TextButton(onClick = {
                         transfer.preview = null
-                        finishImport(app, transfer, fresh, p, context)
-                    }) { Text(pluralStringResource(R.plurals.import_new, fresh.size, fresh.size)) }
+                        finishImport(app, transfer, full, p, context)
+                    }) { Text(stringResource(R.string.import_go)) }
                 }
             },
             dismissButton = {
                 Row {
-                    if (p.duplicates > 0 && p.items.isNotEmpty()) {
+                    // Leaves every entry already in the vault exactly as it is.
+                    if (refreshed > 0 && onlyNew.changes > 0) {
                         TextButton(onClick = {
                             transfer.preview = null
-                            finishImport(app, transfer, p.items, p, context)
-                        }) { Text(stringResource(R.string.import_all)) }
+                            finishImport(app, transfer, onlyNew, p, context)
+                        }) { Text(stringResource(R.string.import_only_new)) }
                     }
-                    TextButton(onClick = { transfer.preview = null }) { Text(stringResource(R.string.cancel)) }
+                    TextButton(onClick = { transfer.preview = null }) { Text(stringResource(if (full.changes > 0) R.string.cancel else R.string.close)) }
                 }
             },
         )
@@ -345,11 +373,20 @@ fun TransferDialogs(transfer: Transfer) {
     }
 }
 
-private fun finishImport(app: `in`.bipul.passman.ui.AppState, transfer: Transfer, items: List<Item>, p: Preview, context: Context) {
+private fun finishImport(app: `in`.bipul.passman.ui.AppState, transfer: Transfer, plan: ImportMerge.Plan, p: Preview, context: Context) {
     app.launch {
-        app.vault.add(items)
-        app.say(context.resources.getQuantityString(R.plurals.imported, items.size, items.size))
-        if (p.plain && transfer.deletable(p.uri)) transfer.offerDelete = p.uri
+        app.vault.applyImport(plan.added, plan.updated)
+        val added = plan.added.size
+        val updated = plan.updated.size
+        app.say(
+            if (updated == 0) {
+                context.resources.getQuantityString(R.plurals.imported, added, added)
+            } else {
+                context.getString(R.string.import_done, added, updated)
+            },
+        )
+        val uri = p.uri
+        if (p.plain && uri != null && transfer.deletable(uri)) transfer.offerDelete = uri
     }
 }
 
@@ -442,6 +479,8 @@ private fun sourceName(source: ImportSource): String = stringResource(
         ImportSource.DASHLANE -> R.string.source_dashlane
         ImportSource.PROTON -> R.string.source_proton
         ImportSource.OTHER_CSV -> R.string.source_csv
+        ImportSource.AUTHENTICATOR -> R.string.source_authenticator
+        ImportSource.CREDENTIAL_EXCHANGE -> R.string.source_exchange
     },
 )
 

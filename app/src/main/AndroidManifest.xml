@@ -94,6 +94,24 @@
             android:windowSoftInputMode="adjustResize"
             tools:targetApi="upside_down_cake" />
 
+        <!-- Where another password manager on the phone copies PassManager's passwords, passkeys
+             and 2FA codes (Android credential transfer). Google Play services' selector opens it;
+             it answers only the offer the user just made, and asks for the master password. -->
+        <activity
+            android:name=".exchange.CredentialExportActivity"
+            android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:requireContentUriPermissionFromCaller="write"
+            android:windowSoftInputMode="adjustResize"
+            tools:targetApi="vanilla_ice_cream">
+            <intent-filter>
+                <action android:name="androidx.identitycredentials.action.IMPORT_CREDENTIALS" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name=".passkey.PassCredentialService"
             android:enabled="true"

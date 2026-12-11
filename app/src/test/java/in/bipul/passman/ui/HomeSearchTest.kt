@@ -1,9 +1,13 @@
 package `in`.bipul.passman.ui
 
 import `in`.bipul.passman.ui.vault.Filter
+import `in`.bipul.passman.ui.vault.TotpEntry
 import `in`.bipul.passman.ui.vault.cardBrand
 import `in`.bipul.passman.ui.vault.lastDigits
+import `in`.bipul.passman.ui.vault.misplacedKey
+import `in`.bipul.passman.ui.vault.misplacedTotp
 import `in`.bipul.passman.ui.vault.search
+import `in`.bipul.passman.ui.vault.separateTotp
 import `in`.bipul.passman.ui.vault.totpEntries
 import `in`.bipul.passman.vault.Card
 import `in`.bipul.passman.vault.Item
@@ -56,5 +60,25 @@ class HomeSearchTest {
         assertEquals("RuPay", cardBrand("6070 9311 1111 1111"))
         assertEquals("•••• 1234", lastDigits("4111-1111-1111-1234"))
         assertEquals("", lastDigits("123"))
+    }
+
+    @Test
+    fun `misplaced 2FA codes are found and moved to logins named after their service`() {
+        val items = listOf(
+            Item(id = "a", type = ItemType.LOGIN, name = "amazon.in", login = Login("me@example.com", "pw", listOf("https://amazon.in"), totp = "otpauth://totp/GitHub:me%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=GitHub")),
+            Item(id = "b", type = ItemType.LOGIN, name = "Google", login = Login("me@example.com", "pw", listOf("https://accounts.google.com"), totp = "otpauth://totp/Google:me?secret=GEZDGNBVGY3TQOJQ&issuer=Google")),
+            Item(id = "c", type = ItemType.LOGIN, name = "Bank", login = Login("me", "pw", totp = "JBSWY3DPEHPK3PXQ")),
+        )
+        val entries = totpEntries(items)
+        val misplaced = misplacedTotp(entries)
+        assertEquals(listOf("a"), misplaced.map { it.item.id })
+        assertEquals(emptyList<TotpEntry>(), misplacedTotp(entries, kept = setOf(misplacedKey(misplaced.single()))))
+
+        val (original, own) = separateTotp(misplaced.single(), "Untitled")
+        assertEquals("", original.login.totp)
+        assertEquals("pw", original.login.password)
+        assertEquals("GitHub", own.name)
+        assertEquals("me@example.com", own.login.username)
+        assertEquals(items[0].login.totp, own.login.totp)
     }
 }

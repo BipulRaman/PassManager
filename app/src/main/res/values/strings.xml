@@ -223,11 +223,22 @@
     <string name="auth_account_optional">Account (optional)</string>
     <string name="auth_import_title">Import 2FA codes</string>
     <string name="auth_open_tab">Open 2FA tab</string>
+    <string name="auth_file">Import from another authenticator</string>
+    <string name="auth_file_text">An export file from Aegis, 2FAS, Ente Auth, Proton Authenticator, andOTP, FreeOTP+, LastPass Authenticator or Bitwarden Authenticator</string>
+    <string name="auth_import_into">into %1$s</string>
+    <string name="auth_import_new">new</string>
+    <string name="auth_misplaced_title">Some 2FA codes are in the wrong login</string>
+    <string name="auth_misplaced_text">An earlier import put them in logins for other websites because they share an email address.</string>
+    <string name="auth_misplaced_review">Review</string>
+    <string name="auth_misplaced_dialog_text">Each code is listed with the login it\'s in now. Move the ones you tick to logins of their own, named after their service.</string>
+    <string name="auth_misplaced_move">Move to own logins</string>
+    <string name="auth_misplaced_keep">Keep as they are</string>
+    <string name="auth_misplaced_in">in %1$s</string>
 
     <!-- Passkeys & Credential Manager -->
     <string name="passkeys">Passkeys</string>
     <string name="passkey_empty_title">No passkeys yet</string>
-    <string name="passkey_empty_text">Turn on PassManager in your phone\'s passkey settings, then create a passkey on any website or app — or import them from Bitwarden.</string>
+    <string name="passkey_empty_text">Turn on PassManager as your passkey provider, then create a passkey on any website or app — or copy yours from Google Password Manager, Bitwarden or another app.</string>
     <string name="passkey_empty_old_android">Passkeys need Android 14 or newer to sign in automatically. Any passkeys you import from Bitwarden are still stored safely here.</string>
     <string name="passkey_open_settings">Passkey settings</string>
     <string name="passkey_last_used">Last used %1$s</string>
@@ -256,6 +267,35 @@
     <string name="setting_passkeys_off">Off: tap to turn on PassManager in Passwords, passkeys, and autofill</string>
     <string name="setting_passkeys_unsupported">Requires Android 14 or newer</string>
     <string name="passkeys_settings_unavailable">Open your phone\'s Settings → Passwords, passkeys, and autofill, then turn on PassManager.</string>
+    <string name="passkeys_provider_title">PassManager as your passkey provider</string>
+    <string name="passkeys_provider_off">Off: websites and apps can\'t save or use passkeys in PassManager yet</string>
+    <string name="passkeys_turn_on">Turn on</string>
+    <string name="passkeys_list_title">Your passkeys (%1$d)</string>
+    <string name="passkeys_list_empty">No passkeys yet. Once PassManager is your passkey provider, create one on any website or app that offers passkeys, or copy yours from another app above.</string>
+    <string name="new_passkey_title">Passkey</string>
+    <string name="new_passkey_hint">Turn on passkeys, or copy them from Google Password Manager or another app</string>
+
+    <!-- On-device credential transfer (FIDO Credential Exchange) -->
+    <string name="exchange_section">Move to or from another app</string>
+    <string name="exchange_copy_from">Copy from another app</string>
+    <string name="exchange_copy_from_text">Passkeys, passwords and 2FA codes from Google Password Manager, Bitwarden, 1Password or another password manager on this phone</string>
+    <string name="exchange_copy_to">Copy to another app</string>
+    <string name="exchange_copy_to_text">Let another password manager on this phone take a copy of your passkeys, passwords and 2FA codes</string>
+    <string name="exchange_note">Copies go straight from app to app on this phone through Android\'s credential transfer (in Google Play services). PassManager itself never goes online.</string>
+    <string name="exchange_nothing_offered">No app on this phone offers its passwords to copy. Update Google Password Manager (Google Play services) or your other password manager, then try again.</string>
+    <string name="exchange_failed">The transfer couldn\'t start. It needs Google Play services 26.21 or newer, and a password manager that supports Android\'s credential transfer.</string>
+    <string name="exchange_offer_text">1. Tap Allow: for 30 minutes, PassManager appears when another app imports from this phone.\n2. Open the other app\'s import: in Google Password Manager, Settings → Import passwords and passkeys; in Bitwarden, Settings → Vault → Import items.\n3. Pick PassManager there, and confirm here with your master password.</string>
+    <string name="exchange_offer_allow">Allow for 30 minutes</string>
+    <string name="exchange_offered_until">Other apps can copy from PassManager until %1$s.</string>
+    <string name="exchange_offer_stop">Stop now</string>
+    <string name="exchange_offer_ready">Now open the other app and import from PassManager</string>
+    <string name="exchange_entry_user">Passwords, passkeys and 2FA codes</string>
+    <string name="exchange_google">Google Password Manager</string>
+    <string name="exchange_unlock_title">Unlock to copy to %1$s</string>
+    <string name="exchange_export_title">Copy to %1$s?</string>
+    <string name="exchange_export_text">%1$s gets its own copy of these, and PassManager keeps everything. Only continue if you started this in %1$s.</string>
+    <string name="exchange_export_nothing">Your vault has nothing this app can take.</string>
+    <string name="exchange_export_button">Copy to %1$s</string>
 
     <!-- Generator -->
     <string name="regenerate">New one</string>
@@ -299,9 +339,14 @@
 
     <!-- Settings -->
     <string name="settings_security">Security</string>
-    <string name="settings_backup">Backup and transfer</string>
+    <string name="settings_privacy">Privacy</string>
+    <string name="settings_backup">Backup and recovery</string>
+    <string name="settings_transfer">Import and export</string>
+    <string name="settings_import_file">Import from a file</string>
+    <string name="settings_export_file">Export to a file</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_about">About</string>
+    <string name="settings_danger">Danger zone</string>
     <string name="setting_biometric">Unlock with fingerprint or face</string>
     <string name="setting_biometric_text">Your master password is still asked for every 14 days</string>
     <string name="setting_biometric_none">Set up a fingerprint or face unlock in the phone\'s settings first</string>
@@ -340,7 +385,7 @@
     <string name="setting_offer_save">Offer to save new logins</string>
     <string name="setting_offer_save_text">After you sign in somewhere new</string>
     <string name="setting_autofill_chrome">In Chrome, also turn on Settings → Autofill services → Autofill using another service.</string>
-    <string name="import_text">From Google, Chrome, Bitwarden, 1Password, KeePass, LastPass, Firefox…</string>
+    <string name="import_text">Exports from Chrome, Bitwarden, 1Password, KeePass, LastPass, Firefox… or an authenticator app</string>
     <string name="export_text">An encrypted backup, or a CSV file</string>
     <string name="trash">Trash</string>
     <string name="setting_theme">Theme</string>
@@ -392,9 +437,15 @@
     <string name="import_from">From %1$s:</string>
     <string name="import_nothing">The file has no items.</string>
     <string name="import_all">Import all</string>
-    <string name="import_unknown">PassManager doesn\'t recognise this file. Export a CSV file (or Bitwarden\'s unencrypted JSON) from your password manager, and pick that.</string>
+    <string name="import_new_heading">New</string>
+    <string name="import_go">Import</string>
+    <string name="import_only_new">Only add new</string>
+    <string name="import_up_to_date">Everything here is already in your vault, up to date.</string>
+    <string name="import_done">Imported: %1$d new, %2$d updated</string>
+    <string name="import_unknown">PassManager doesn\'t recognise this file. Export a CSV file (or Bitwarden\'s unencrypted JSON) from your password manager, or an unencrypted export from your authenticator app, and pick that.</string>
     <string name="import_too_big">That file is too big to be a password export.</string>
     <string name="import_bitwarden_encrypted">This Bitwarden export is encrypted. Export again in Bitwarden with the format “.json” or “.csv” (not “encrypted”), then pick that file.</string>
+    <string name="import_authenticator_encrypted">This authenticator backup is password-protected. Export it again without encryption (plain JSON or text), then pick that file.</string>
     <string name="import_backup_password">Enter the master password of the vault this backup came from.</string>
     <string name="import_delete_title">Delete the imported file?</string>
     <string name="import_delete_text">It holds your passwords unencrypted. Now that they\'re in PassManager, it\'s safest to delete it.</string>
@@ -421,6 +472,8 @@
     <string name="source_dashlane">Dashlane</string>
     <string name="source_proton">Proton Pass</string>
     <string name="source_csv">a CSV file</string>
+    <string name="source_authenticator">an authenticator app</string>
+    <string name="source_exchange">another app</string>
 
     <!-- Autofill -->
     <string name="autofill_unlock">Unlock PassManager</string>
@@ -461,9 +514,37 @@
         <item quantity="one">Found %d authenticator code. Save it to your vault?</item>
         <item quantity="other">Found %d authenticator codes. Save them to your vault?</item>
     </plurals>
+    <plurals name="auth_import_linked">
+        <item quantity="one">%d goes into the login it belongs to.</item>
+        <item quantity="other">%d go into the logins they belong to.</item>
+    </plurals>
+    <plurals name="auth_import_known">
+        <item quantity="one">%d is already in your vault and is left out.</item>
+        <item quantity="other">%d are already in your vault and are left out.</item>
+    </plurals>
+    <plurals name="auth_misplaced_moved">
+        <item quantity="one">Moved %d 2FA code to its own login</item>
+        <item quantity="other">Moved %d 2FA codes to their own logins</item>
+    </plurals>
+    <plurals name="import_codes_linked">
+        <item quantity="one">%d 2FA code goes into the login it belongs to.</item>
+        <item quantity="other">%d 2FA codes go into the logins they belong to.</item>
+    </plurals>
     <plurals name="count_logins">
         <item quantity="one">%d login</item>
         <item quantity="other">%d logins</item>
+    </plurals>
+    <plurals name="count_passkeys">
+        <item quantity="one">%d passkey</item>
+        <item quantity="other">%d passkeys</item>
+    </plurals>
+    <plurals name="count_codes">
+        <item quantity="one">%d 2FA code</item>
+        <item quantity="other">%d 2FA codes</item>
+    </plurals>
+    <plurals name="exchange_skipped_passkeys">
+        <item quantity="one">%d passkey can\'t be copied: it was imported with a sign-in counter, which the transfer format doesn\'t allow.</item>
+        <item quantity="other">%d passkeys can\'t be copied: they were imported with a sign-in counter, which the transfer format doesn\'t allow.</item>
     </plurals>
     <plurals name="count_notes">
         <item quantity="one">%d secure note</item>
@@ -481,9 +562,13 @@
         <item quantity="one">%d of them is already in your vault.</item>
         <item quantity="other">%d of them are already in your vault.</item>
     </plurals>
-    <plurals name="import_new">
-        <item quantity="one">Import %d new item</item>
-        <item quantity="other">Import %d new items</item>
+    <plurals name="import_updated">
+        <item quantity="one">%d entry already in your vault gets the newer details; its old password stays in its history.</item>
+        <item quantity="other">%d entries already in your vault get the newer details; old passwords stay in their history.</item>
+    </plurals>
+    <plurals name="import_stale">
+        <item quantity="one">%d is older than your vault\'s copy, so your newer version is kept.</item>
+        <item quantity="other">%d are older than your vault\'s copies, so your newer versions are kept.</item>
     </plurals>
     <plurals name="imported">
         <item quantity="one">Imported %d item</item>

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import `in`.bipul.passman.backup.AutoBackup
 import `in`.bipul.passman.data.Settings
+import `in`.bipul.passman.exchange.CredentialExchange
 import `in`.bipul.passman.security.AutoLock
 import `in`.bipul.passman.security.BiometricUnlock
 import `in`.bipul.passman.security.PasswordReminder
@@ -42,6 +43,8 @@ class PassManagerApp : Application() {
         registerActivityLifecycleCallbacks(autoLock)
         scope.launch { vault.load() }
         backup.start()
+        // An offer to let other apps copy the vault ends after a while (see Passkeys → Copy to another app).
+        scope.launch { CredentialExchange.withdrawIfExpired(this@PassManagerApp) }
     }
 
     /** The vault was just unlocked: the password reminder restarts (if the password was typed), and old Trash goes. */

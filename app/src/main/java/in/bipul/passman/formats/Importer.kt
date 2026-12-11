@@ -17,13 +17,19 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.time.Instant
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 import java.util.Base64
 import java.util.UUID
 
 /** Where an import came from, as detected from the file's contents (its name doesn't matter). */
 enum class ImportSource {
-    PASSMANAGER, BITWARDEN, CHROME, FIREFOX, APPLE, ONEPASSWORD, LASTPASS, KEEPASS, KEEPASSXC, DASHLANE, PROTON, OTHER_CSV
+    PASSMANAGER, BITWARDEN, CHROME, FIREFOX, APPLE, ONEPASSWORD, LASTPASS, KEEPASS, KEEPASSXC, DASHLANE, PROTON, OTHER_CSV, AUTHENTICATOR,
+
+    /** Android's on-device credential transfer from another password manager (FIDO CXF). */
+    CREDENTIAL_EXCHANGE,
 }
 
 sealed interface ImportResult {
@@ -38,17 +44,27 @@ sealed interface ImportResult {
     /** An encrypted Bitwarden export: it has to be exported again as unencrypted JSON or CSV. */
     data object EncryptedBitwarden : ImportResult
 
+    /** A password-protected authenticator backup (Aegis, 2FAS…): it has to be exported again unencrypted. */
+    data object EncryptedAuthenticator : ImportResult
+
     data object Unknown : ImportResult
 }
 
-/** Reads other password managers' exports, and PassManager's own. */
+/** Reads other password managers' exports, authenticator apps' exports, and PassManager's own. */
 object Importer {
 
-    fun read(bytes: ByteArray, now: Long = System.currentTimeMillis()): ImportResult {
+    /**
+     * The items in an export file. [exported] is when the file was made (its date), used for items
+     * the source doesn't date itself; 0 when unknown, so an incremental import can't take an old file
+     * for a newer one.
+     */
+    fun read(bytes: ByteArray, exported: Long = 0L): ImportResult {
+        val now = exported
         val text = TextDecoding.decode(bytes).trim()
         if (text.startsWith("{")) return readJson(bytes, text, now)
+        if (text.startsWith("[")) return authenticator(text, now)
         val rows = Csv.parse(text)
-        if (rows.size < 2) return ImportResult.Unknown
+        if (rows.size < 2) return authenticator(text, now)
         val header = rows[0].map { it.trim().lowercase() }
         val data = rows.drop(1)
         fun has(vararg names: String) = names.all { it in header }
@@ -66,10 +82,17 @@ object Importer {
             has("username", "username2", "title", "password") -> ImportSource.DASHLANE to data.mapNotNull { genericRow(header, it, now) }
             has("type", "name", "url", "email", "username", "password", "vault") -> ImportSource.PROTON to data.mapNotNull { protonRow(header, it, now) }
             has("name", "url", "username", "password") && header.size <= 6 -> ImportSource.CHROME to data.mapNotNull { genericRow(header, it, now) }
-            column(header, PASSWORD) >= 0 || column(header, URL) >= 0 -> ImportSource.OTHER_CSV to data.mapNotNull { genericRow(header, it, now) }
-            else -> return ImportResult.Unknown
+            column(header, PASSWORD) >= 0 || column(header, URL) >= 0 || column(header, TOTP) >= 0 -> ImportSource.OTHER_CSV to data.mapNotNull { genericRow(header, it, now) }
+            else -> return authenticator(text, now)
         }
         return ImportResult.Items(source, items)
+    }
+
+    /** An authenticator app's export (or any list of otpauth:// links): one login per 2FA code. */
+    private fun authenticator(text: String, now: Long): ImportResult = when (val result = TotpImport.readFile(text)) {
+        is TotpImport.FileResult.Codes -> ImportResult.Items(ImportSource.AUTHENTICATOR, result.secrets.map { TotpImport.itemFor(it, now = now) })
+        TotpImport.FileResult.Encrypted -> ImportResult.EncryptedAuthenticator
+        TotpImport.FileResult.None -> ImportResult.Unknown
     }
 
     private fun readJson(bytes: ByteArray, text: String, now: Long): ImportResult {
@@ -86,7 +109,7 @@ object Importer {
             return ImportResult.Unknown
         }
         if (o.optBoolean("encrypted")) return ImportResult.EncryptedBitwarden
-        val items = o.optJSONArray("items") ?: return ImportResult.Unknown
+        val items = o.optJSONArray("items") ?: return authenticator(text, now)
         return ImportResult.Items(ImportSource.BITWARDEN, Bitwarden.read(o, items, now))
     }
 
@@ -99,6 +122,8 @@ object Importer {
     private val TOTP = listOf("totp", "login_totp", "otpauth", "otpurl", "otp url", "otpsecret", "otp secret", "otp", "2fa", "one-time password", "authenticator")
     private val FOLDER = listOf("folder", "group", "grouping", "category", "vault", "collection")
     private val FAVORITE = listOf("favorite", "fav", "favourite", "starred")
+    private val MODIFIED = listOf("timepasswordchanged", "last modified", "lastmodified", "modified", "modifytime", "modified_at", "last_modified", "revisiondate", "updated", "updated_at")
+    private val CREATED = listOf("timecreated", "created", "createtime", "creationdate", "created_at", "creation date")
 
     private fun column(header: List<String>, names: List<String>): Int {
         for (n in names) {
@@ -124,11 +149,14 @@ object Importer {
         val notes = row.at(column(header, NOTES))
         val totp = row.at(column(header, TOTP))
         var name = row.at(column(header, NAME))
-        if (name.isEmpty() && uris.isEmpty() && username.isEmpty() && password.isEmpty() && notes.isEmpty()) return null
-        if (name.isEmpty()) name = nameFor(uris, username)
+        if (name.isEmpty() && uris.isEmpty() && username.isEmpty() && password.isEmpty() && notes.isEmpty() && totp.isEmpty()) return null
+        if (name.isEmpty()) name = nameFor(uris, username, totp)
         val folder = cleanFolder(row.at(column(header, FOLDER)))
         val favorite = row.at(column(header, FAVORITE)).lowercase() in setOf("1", "true", "yes", "y")
         val note = password.isEmpty() && uris.isEmpty() && username.isEmpty() && totp.isEmpty()
+        // When the source says when the row last changed (Firefox, KeePassXC, Proton…), that beats the file's date.
+        val changed = dateOf(row.at(column(header, MODIFIED))) ?: now
+        val made = dateOf(row.at(column(header, CREATED))) ?: changed
         return Item(
             type = if (note) ItemType.NOTE else ItemType.LOGIN,
             name = name,
@@ -137,9 +165,29 @@ object Importer {
             favorite = favorite,
             fields = fields,
             login = Login(username = username, password = password, uris = uris, totp = totp),
-            created = now,
-            updated = now,
+            created = made,
+            updated = changed,
         )
+    }
+
+    /** A date as CSV exports write it: Unix seconds or milliseconds, or ISO 8601 (with or without a zone, then UTC). */
+    private fun dateOf(value: String): Long? {
+        val v = value.trim()
+        if (v.isEmpty()) return null
+        v.toLongOrNull()?.let { n -> return if (n <= 0) null else if (n >= 100_000_000_000L) n else n * 1000 }
+        return try {
+            Instant.parse(v).toEpochMilli()
+        } catch (e: DateTimeParseException) {
+            try {
+                OffsetDateTime.parse(v).toInstant().toEpochMilli()
+            } catch (e: DateTimeParseException) {
+                try {
+                    LocalDateTime.parse(v.replace(' ', 'T')).toInstant(ZoneOffset.UTC).toEpochMilli()
+                } catch (e: DateTimeParseException) {
+                    null
+                }
+            }
+        }
     }
 
     private fun bitwardenRow(header: List<String>, row: List<String>, now: Long): Item? {
@@ -221,10 +269,11 @@ object Importer {
     fun splitUris(value: String): List<String> =
         value.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() && it != "http://sn" }.distinct()
 
-    fun nameFor(uris: List<String>, username: String): String {
+    /** A name for an unnamed login: its website or app, else the service its 2FA code is for, else its username. */
+    fun nameFor(uris: List<String>, username: String, totp: String = ""): String {
         val host = uris.firstNotNullOfOrNull { Domains.hostOf(it) }?.removePrefix("www.")
         val app = uris.firstNotNullOfOrNull { Domains.appOf(it) }
-        return host ?: app ?: username.ifEmpty { "Untitled" }
+        return host ?: app ?: TotpImport.issuerOf(totp).ifEmpty { null } ?: username.ifEmpty { "Untitled" }
     }
 
     /** KeePassXC exports groups as paths from its root ("Root/Email"). */
@@ -388,23 +437,5 @@ object Importer {
         } catch (e: DateTimeParseException) {
             null
         }
-    }
-}
-
-/** Telling imported items from ones already in the vault. */
-object Duplicates {
-    /** What makes two items the same, whatever their names or when they were made. */
-    fun key(item: Item): String = when (item.type) {
-        ItemType.LOGIN -> listOf(
-            "login",
-            item.login.username.trim().lowercase(),
-            item.login.password,
-            item.login.totp.trim(),
-            item.login.uris.mapNotNull { Domains.hostOf(it)?.removePrefix("www.") ?: Domains.appOf(it) }.sorted().joinToString(","),
-            item.login.passkeys.map { "${it.rpId.lowercase()}:${it.credentialId}" }.sorted().joinToString(","),
-        ).joinToString("\u0000")
-        ItemType.NOTE -> listOf("note", item.name.trim().lowercase(), item.notes.trim()).joinToString("\u0000")
-        ItemType.CARD -> listOf("card", item.card.number.filter(Char::isDigit)).joinToString("\u0000")
-        ItemType.IDENTITY -> listOf("identity", item.identity.fullName.lowercase(), item.identity.email.lowercase()).joinToString("\u0000")
     }
 }
