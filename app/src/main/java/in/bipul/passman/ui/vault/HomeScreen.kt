@@ -49,6 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,13 +57,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import `in`.bipul.passman.R
 import `in`.bipul.passman.data.Preferences
+import `in`.bipul.passman.generator.StrengthMeter
+import `in`.bipul.passman.health.HealthReport
+import `in`.bipul.passman.otp.Totp
 import `in`.bipul.passman.security.BiometricUnlock
 import `in`.bipul.passman.ui.LocalAppState
 import `in`.bipul.passman.ui.Screen
@@ -74,10 +80,11 @@ import `in`.bipul.passman.ui.components.Tile
 import `in`.bipul.passman.ui.components.typeIcon
 import `in`.bipul.passman.ui.components.typeName
 import `in`.bipul.passman.ui.generator.GeneratorTab
-import `in`.bipul.passman.ui.health.HealthTab
+import `in`.bipul.passman.ui.health.healthColor
 import `in`.bipul.passman.ui.settings.SettingsTab
 import `in`.bipul.passman.ui.settings.rememberAutofillStatus
 import `in`.bipul.passman.ui.settings.rememberBiometricSetup
+import `in`.bipul.passman.ui.settings.rememberPasskeyStatus
 import `in`.bipul.passman.ui.theme.Depth
 import `in`.bipul.passman.ui.transfer.Transfer
 import `in`.bipul.passman.ui.transfer.TransferDialogs
@@ -87,7 +94,7 @@ import `in`.bipul.passman.vault.ItemType
 import `in`.bipul.passman.vault.VaultState
 import java.text.Normalizer
 
-enum class Filter { ALL, FAVORITES, LOGINS, NOTES, CARDS, IDENTITIES }
+enum class Filter { ALL, FAVORITES, LOGINS, PASSKEYS, TOTP, NOTES, CARDS, IDENTITIES }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,16 +102,26 @@ fun HomeScreen(state: VaultState.Open, prefs: Preferences) {
     val app = LocalAppState.current
     val transfer = rememberTransfer { (app.vault.current as? VaultState.Open)?.contents?.items.orEmpty() }
     var newItem by remember { mutableStateOf(false) }
+    var add2faSignal by remember { mutableIntStateOf(0) }
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         snackbarHost = { SnackbarHost(app.snackbar) },
         floatingActionButton = {
-            if (app.nav.tab == Tab.VAULT && state.active.isNotEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = { newItem = true },
-                    icon = { PassIcon(R.drawable.ic_add, null) },
-                    text = { Text(stringResource(R.string.new_item)) },
-                )
+            when {
+                app.nav.tab == Tab.VAULT && state.active.isNotEmpty() -> {
+                    ExtendedFloatingActionButton(
+                        onClick = { newItem = true },
+                        icon = { PassIcon(R.drawable.ic_add, null) },
+                        text = { Text(stringResource(R.string.new_item)) },
+                    )
+                }
+                app.nav.tab == Tab.AUTHENTICATOR -> {
+                    ExtendedFloatingActionButton(
+                        onClick = { add2faSignal++ },
+                        icon = { PassIcon(R.drawable.ic_qr_scan, null) },
+                        text = { Text(stringResource(R.string.auth_add)) },
+                    )
+                }
             }
         },
         bottomBar = {
@@ -122,9 +139,19 @@ fun HomeScreen(state: VaultState.Open, prefs: Preferences) {
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (app.nav.tab) {
-                Tab.VAULT -> VaultTab(state, prefs, transfer, onNewItem = { newItem = true })
+                Tab.VAULT -> VaultTab(
+                    state = state,
+                    prefs = prefs,
+                    transfer = transfer,
+                    onNewItem = { newItem = true },
+                    onOpenAuthenticator = { app.nav.tab = Tab.AUTHENTICATOR },
+                )
+                Tab.AUTHENTICATOR -> AuthenticatorTab(
+                    state = state,
+                    openAddSignal = add2faSignal,
+                    onAddSignalHandled = { add2faSignal = 0 },
+                )
                 Tab.GENERATOR -> GeneratorTab()
-                Tab.HEALTH -> HealthTab(state)
                 Tab.SETTINGS -> SettingsTab(state, prefs, transfer)
             }
         }
@@ -137,13 +164,30 @@ fun HomeScreen(state: VaultState.Open, prefs: Preferences) {
                 ListItem(
                     headlineContent = { Text(typeName(type)) },
                     supportingContent = { Text(stringResource(typeHint(type))) },
-                    leadingContent = { Tile(Depth.typeColor(type), 40.dp) { PassIcon(typeIcon(type), null, Modifier.size(22.dp), tint = androidx.compose.ui.graphics.Color.White) } },
-                    colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                    leadingContent = { Tile(Depth.typeColor(type), 40.dp) { PassIcon(typeIcon(type), null, Modifier.size(22.dp), tint = Color.White) } },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
                     modifier = Modifier.clickable(onClick = {
                         newItem = false
                         app.nav.push(Screen.Edit(null, type))
                     }),
                 )
+                if (type == ItemType.LOGIN) {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.new_totp_title)) },
+                        supportingContent = { Text(stringResource(R.string.new_totp_hint)) },
+                        leadingContent = {
+                            Tile(MaterialTheme.colorScheme.tertiary, 40.dp) {
+                                PassIcon(R.drawable.ic_timer, null, Modifier.size(22.dp), tint = Color.White)
+                            }
+                        },
+                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        modifier = Modifier.clickable(onClick = {
+                            newItem = false
+                            app.nav.tab = Tab.AUTHENTICATOR
+                            add2faSignal++
+                        }),
+                    )
+                }
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -152,15 +196,15 @@ fun HomeScreen(state: VaultState.Open, prefs: Preferences) {
 
 private fun tabIcon(tab: Tab) = when (tab) {
     Tab.VAULT -> R.drawable.ic_vault
+    Tab.AUTHENTICATOR -> R.drawable.ic_timer
     Tab.GENERATOR -> R.drawable.ic_casino
-    Tab.HEALTH -> R.drawable.ic_health
     Tab.SETTINGS -> R.drawable.ic_settings
 }
 
 private fun tabLabel(tab: Tab) = when (tab) {
     Tab.VAULT -> R.string.tab_vault
+    Tab.AUTHENTICATOR -> R.string.tab_authenticator
     Tab.GENERATOR -> R.string.tab_generator
-    Tab.HEALTH -> R.string.tab_health
     Tab.SETTINGS -> R.string.tab_settings
 }
 
@@ -173,16 +217,31 @@ private fun typeHint(type: ItemType) = when (type) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun VaultTab(state: VaultState.Open, prefs: Preferences, transfer: Transfer, onNewItem: () -> Unit) {
+private fun VaultTab(
+    state: VaultState.Open,
+    prefs: Preferences,
+    transfer: Transfer,
+    onNewItem: () -> Unit,
+    onOpenAuthenticator: () -> Unit,
+) {
     val app = LocalAppState.current
+    val context = LocalContext.current
+    val passkeys = rememberPasskeyStatus()
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(Filter.ALL) }
     var folder by rememberSaveable { mutableStateOf("") }
+    val healthReport = remember(state.revision) { HealthReport.of(state.active, StrengthMeter.get(context)) }
     val results = remember(state.revision, query, filter, folder) { search(state.active, query, filter, folder) }
     val browsing = query.isBlank() && filter == Filter.ALL && folder.isEmpty()
     val favorites = remember(results, browsing) { if (browsing) results.filter { it.favorite } else emptyList() }
     Column(Modifier.fillMaxSize()) {
-        SearchHeader(query, onQuery = { query = it }, onLock = { app.vault.lock() })
+        SearchHeader(
+            query = query,
+            onQuery = { query = it },
+            healthReport = healthReport,
+            onHealthClick = { app.nav.push(Screen.Health) },
+            onLock = { app.vault.lock() },
+        )
         if (state.active.isNotEmpty()) {
             Filters(filter, onFilter = { filter = it }, folder, state.folders, onFolder = { folder = it })
         }
@@ -205,12 +264,42 @@ private fun VaultTab(state: VaultState.Open, prefs: Preferences, transfer: Trans
             if (browsing && !prefs.checklistDismissed) item(key = "checklist") { Checklist(transfer, empty = false) }
             if (results.isEmpty()) {
                 item(key = "none") {
-                    Text(
-                        stringResource(R.string.no_results),
-                        modifier = Modifier.fillMaxWidth().padding(32.dp),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    when {
+                        filter == Filter.PASSKEYS && query.isBlank() && folder.isEmpty() -> {
+                            EmptyState(
+                                icon = R.drawable.ic_passkey,
+                                title = stringResource(R.string.passkey_empty_title),
+                                text = stringResource(
+                                    if (passkeys.supported) R.string.passkey_empty_text else R.string.passkey_empty_old_android,
+                                ),
+                            ) {
+                                if (passkeys.supported) {
+                                    FilledTonalButton(onClick = passkeys.openSettings) {
+                                        Text(stringResource(R.string.passkey_open_settings))
+                                    }
+                                }
+                            }
+                        }
+                        filter == Filter.TOTP && query.isBlank() && folder.isEmpty() -> {
+                            EmptyState(
+                                icon = R.drawable.ic_timer,
+                                title = stringResource(R.string.auth_empty_title),
+                                text = stringResource(R.string.auth_empty_text),
+                            ) {
+                                FilledTonalButton(onClick = onOpenAuthenticator) {
+                                    Text(stringResource(R.string.auth_open_tab))
+                                }
+                            }
+                        }
+                        else -> {
+                            Text(
+                                stringResource(R.string.no_results),
+                                modifier = Modifier.fillMaxWidth().padding(32.dp),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
             if (favorites.isNotEmpty()) {
@@ -227,7 +316,19 @@ private fun VaultTab(state: VaultState.Open, prefs: Preferences, transfer: Trans
 }
 
 @Composable
-private fun SearchHeader(query: String, onQuery: (String) -> Unit, onLock: () -> Unit) {
+private fun SearchHeader(
+    query: String,
+    onQuery: (String) -> Unit,
+    healthReport: HealthReport,
+    onHealthClick: () -> Unit,
+    onLock: () -> Unit,
+) {
+    val healthTint = healthColor(healthReport, MaterialTheme.colorScheme.onSurfaceVariant)
+    val healthDescription = if (healthReport.logins == 0) {
+        stringResource(R.string.cd_vault_health)
+    } else {
+        stringResource(R.string.cd_vault_health_score, healthReport.score)
+    }
     Row(
         Modifier
             .statusBarsPadding()
@@ -259,6 +360,17 @@ private fun SearchHeader(query: String, onQuery: (String) -> Unit, onLock: () ->
                 if (query.isNotEmpty()) {
                     IconButton(onClick = { onQuery("") }) { PassIcon(R.drawable.ic_close, stringResource(R.string.cd_clear_search)) }
                 }
+            }
+        }
+        IconButton(onClick = onHealthClick) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (healthReport.logins == 0) Color.Transparent else healthTint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                PassIcon(R.drawable.ic_lightbulb, healthDescription, Modifier.size(21.dp), tint = healthTint)
             }
         }
         IconButton(onClick = onLock) { PassIcon(R.drawable.ic_lock, stringResource(R.string.lock_now)) }
@@ -307,6 +419,8 @@ private fun filterLabel(f: Filter) = when (f) {
     Filter.ALL -> R.string.filter_all
     Filter.FAVORITES -> R.string.favorites
     Filter.LOGINS -> R.string.filter_logins
+    Filter.PASSKEYS -> R.string.filter_passkeys
+    Filter.TOTP -> R.string.filter_totp
     Filter.NOTES -> R.string.filter_notes
     Filter.CARDS -> R.string.filter_cards
     Filter.IDENTITIES -> R.string.filter_identities
@@ -329,7 +443,11 @@ private fun Header(text: String) {
 fun ItemRow(item: Item, onClick: (() -> Unit)? = null, trailingCopy: Boolean = true) {
     val app = LocalAppState.current
     val passwordLabel = stringResource(R.string.password)
+    val totpLabel = stringResource(R.string.totp_code)
     val numberLabel = stringResource(R.string.card_number)
+    val otp = remember(item.login.totp) {
+        if (item.type == ItemType.LOGIN && item.login.totp.isNotBlank()) Totp.parse(item.login.totp) else null
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -342,6 +460,14 @@ fun ItemRow(item: Item, onClick: (() -> Unit)? = null, trailingCopy: Boolean = t
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(item.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (item.type == ItemType.LOGIN && item.login.passkeys.isNotEmpty()) {
+                    Spacer(Modifier.width(6.dp))
+                    PassIcon(R.drawable.ic_passkey, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+                if (otp != null) {
+                    Spacer(Modifier.width(6.dp))
+                    PassIcon(R.drawable.ic_timer, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
+                }
                 if (item.favorite) {
                     Spacer(Modifier.width(6.dp))
                     PassIcon(R.drawable.ic_star_filled, null, Modifier.size(16.dp), tint = Depth.Star)
@@ -358,6 +484,10 @@ fun ItemRow(item: Item, onClick: (() -> Unit)? = null, trailingCopy: Boolean = t
                     IconButton(onClick = { app.copy(passwordLabel, item.login.password, secret = true) }) {
                         PassIcon(R.drawable.ic_copy, stringResource(R.string.cd_copy, passwordLabel), tint = MaterialTheme.colorScheme.primary)
                     }
+                item.type == ItemType.LOGIN && otp != null ->
+                    IconButton(onClick = { app.copy(totpLabel, Totp.code(otp), secret = true) }) {
+                        PassIcon(R.drawable.ic_copy, stringResource(R.string.cd_copy, totpLabel), tint = MaterialTheme.colorScheme.primary)
+                    }
                 item.type == ItemType.CARD && item.card.number.isNotEmpty() ->
                     IconButton(onClick = { app.copy(numberLabel, item.card.number.filter { it.isDigit() }, secret = true) }) {
                         PassIcon(R.drawable.ic_copy, stringResource(R.string.cd_copy, numberLabel), tint = MaterialTheme.colorScheme.primary)
@@ -370,7 +500,9 @@ fun ItemRow(item: Item, onClick: (() -> Unit)? = null, trailingCopy: Boolean = t
 /** The line under an item's name: the username, the card's last digits, the person's name… */
 @Composable
 fun subtitleOf(item: Item): String = when (item.type) {
-    ItemType.LOGIN -> item.login.username.ifEmpty { item.login.uris.firstOrNull().orEmpty() }
+    ItemType.LOGIN -> item.login.username
+        .ifEmpty { item.login.passkeys.firstOrNull()?.let { it.userName.ifEmpty { it.rpId } }.orEmpty() }
+        .ifEmpty { item.login.uris.firstOrNull().orEmpty() }
     ItemType.NOTE -> stringResource(R.string.type_note)
     ItemType.CARD -> listOf(item.card.brand.ifBlank { cardBrand(item.card.number) }, lastDigits(item.card.number)).filter { it.isNotBlank() }.joinToString(" ")
     ItemType.IDENTITY -> item.identity.fullName.ifEmpty { item.identity.email }
@@ -404,7 +536,7 @@ private fun initialOf(name: String): String {
 
 private fun stripAccents(s: String): String = Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
 
-/** The items matching [query] (any word of their name, username, websites, folder, notes…), A–Z. */
+/** The items matching [query] (any word of their name, username, passkeys, websites, folder, notes…), A–Z. */
 fun search(items: List<Item>, query: String, filter: Filter, folder: String): List<Item> {
     val words = stripAccents(query.trim().lowercase()).split(Regex("\\s+")).filter { it.isNotEmpty() }
     return items.asSequence()
@@ -413,6 +545,8 @@ fun search(items: List<Item>, query: String, filter: Filter, folder: String): Li
                 Filter.ALL -> true
                 Filter.FAVORITES -> it.favorite
                 Filter.LOGINS -> it.type == ItemType.LOGIN
+                Filter.PASSKEYS -> it.type == ItemType.LOGIN && it.login.passkeys.isNotEmpty()
+                Filter.TOTP -> it.type == ItemType.LOGIN && it.login.totp.isNotBlank() && Totp.parse(it.login.totp) != null
                 Filter.NOTES -> it.type == ItemType.NOTE
                 Filter.CARDS -> it.type == ItemType.CARD
                 Filter.IDENTITIES -> it.type == ItemType.IDENTITY
@@ -421,9 +555,13 @@ fun search(items: List<Item>, query: String, filter: Filter, folder: String): Li
         .filter { folder.isEmpty() || it.folder.trim().equals(folder, ignoreCase = true) }
         .filter { item ->
             if (words.isEmpty()) return@filter true
+            val passkeyText = item.login.passkeys.joinToString(" ") {
+                listOf(it.rpId, it.rpName, it.userName, it.userDisplayName).joinToString(" ")
+            }
             val text = stripAccents(
                 listOf(
                     item.name, item.folder, item.notes, item.login.username, item.login.uris.joinToString(" "),
+                    passkeyText,
                     item.card.holder, item.card.brand, item.card.number.filter { it.isDigit() }.takeLast(4),
                     item.identity.fullName, item.identity.email, item.identity.phone, item.identity.company,
                 ).joinToString(" ").lowercase(),
@@ -439,10 +577,12 @@ fun search(items: List<Item>, query: String, filter: Filter, folder: String): Li
 private fun Checklist(transfer: Transfer, empty: Boolean) {
     val app = LocalAppState.current
     val autofill = rememberAutofillStatus()
+    val passkeys = rememberPasskeyStatus()
     val biometric = rememberBiometricSetup()
     val backup by app.app.backup.states.collectAsState()
     val steps = buildList {
         if (autofill.supported && !autofill.enabled) add(Triple(R.drawable.ic_keyboard, R.string.step_autofill, autofill.turnOn))
+        if (passkeys.supported && !passkeys.enabled) add(Triple(R.drawable.ic_passkey, R.string.step_passkeys, passkeys.openSettings))
         if (biometric.availability == BiometricUnlock.Availability.READY && !biometric.enabled) add(Triple(R.drawable.ic_fingerprint, R.string.step_biometric, biometric.turnOn))
         if (!backup.on) add(Triple(R.drawable.ic_backup, R.string.step_backup) { app.nav.push(Screen.Backup) })
         if (empty) add(Triple(R.drawable.ic_download, R.string.step_import) { transfer.import() })

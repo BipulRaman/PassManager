@@ -87,12 +87,34 @@ object ItemJson {
                 l.history.forEach { put(JSONObject().put("password", it.password).put("replaced", it.replaced)) }
             })
         }
+        if (l.passkeys.isNotEmpty()) {
+            o.put("passkeys", JSONArray().apply {
+                l.passkeys.forEach { p ->
+                    put(
+                        JSONObject()
+                            .put("credentialId", p.credentialId)
+                            .put("rpId", p.rpId)
+                            .putText("rpName", p.rpName)
+                            .put("userHandle", p.userHandle)
+                            .putText("userName", p.userName)
+                            .putText("userDisplayName", p.userDisplayName)
+                            .put("privateKey", p.privateKey)
+                            .put("created", p.created)
+                            .apply {
+                                if (p.lastUsed != 0L) put("lastUsed", p.lastUsed)
+                                if (p.signCount != 0L) put("signCount", p.signCount)
+                            },
+                    )
+                }
+            })
+        }
         return o
     }
 
     private fun readLogin(o: JSONObject): Login {
         val uris = o.optJSONArray("uris")
         val history = o.optJSONArray("history")
+        val passkeys = o.optJSONArray("passkeys")
         return Login(
             username = o.optString("username"),
             password = o.optString("password"),
@@ -101,6 +123,28 @@ object ItemJson {
             history = if (history == null) emptyList() else (0 until history.length()).mapNotNull { i ->
                 history.optJSONObject(i)?.let { OldPassword(it.optString("password"), it.optLong("replaced")) }
             },
+            passkeys = if (passkeys == null) emptyList() else (0 until passkeys.length()).mapNotNull { i ->
+                passkeys.optJSONObject(i)?.let(::readPasskey)
+            },
+        )
+    }
+
+    private fun readPasskey(o: JSONObject): Passkey? {
+        val credentialId = o.optString("credentialId")
+        val rpId = o.optString("rpId")
+        val privateKey = o.optString("privateKey")
+        if (credentialId.isBlank() || rpId.isBlank() || privateKey.isBlank()) return null
+        return Passkey(
+            credentialId = credentialId,
+            rpId = rpId,
+            rpName = o.optString("rpName"),
+            userHandle = o.optString("userHandle"),
+            userName = o.optString("userName"),
+            userDisplayName = o.optString("userDisplayName"),
+            privateKey = privateKey,
+            created = o.optLong("created"),
+            lastUsed = o.optLong("lastUsed"),
+            signCount = o.optLong("signCount"),
         )
     }
 

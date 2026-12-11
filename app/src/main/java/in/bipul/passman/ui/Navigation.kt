@@ -29,7 +29,7 @@ sealed interface Screen {
     }
 
     /** [id] null: a new item of [type] (in [folder]). */
-    data class Edit(val id: String?, val type: ItemType, val folder: String = "") : Screen {
+    data class Edit(val id: String?, val type: ItemType, val folder: String = "", val startTotp: Boolean = false) : Screen {
         override val key get() = "edit/${id ?: "new-" + type.key}"
     }
 
@@ -48,9 +48,13 @@ sealed interface Screen {
     data object About : Screen {
         override val key = "about"
     }
+
+    data object Health : Screen {
+        override val key = "health"
+    }
 }
 
-enum class Tab { VAULT, GENERATOR, HEALTH, SETTINGS }
+enum class Tab { VAULT, AUTHENTICATOR, GENERATOR, SETTINGS }
 
 @Stable
 class Navigator {

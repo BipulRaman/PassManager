@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import `in`.bipul.passman.PassManagerApp
 import `in`.bipul.passman.data.Preferences
+import `in`.bipul.passman.ui.health.HealthScreen
 import `in`.bipul.passman.ui.lock.SetupScreen
 import `in`.bipul.passman.ui.lock.UnlockScreen
 import `in`.bipul.passman.ui.lock.UnreadableScreen
@@ -105,6 +106,7 @@ private fun OpenVault(app: PassManagerApp, state: VaultState.Open, prefs: Prefer
                     Screen.Backup -> BackupScreen()
                     Screen.ChangePassword -> ChangePasswordScreen()
                     Screen.About -> AboutScreen()
+                    Screen.Health -> HealthScreen(state)
                 }
             }
         }

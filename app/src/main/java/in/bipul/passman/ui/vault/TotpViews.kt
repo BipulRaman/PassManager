@@ -1,5 +1,11 @@
 package `in`.bipul.passman.ui.vault
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -18,8 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,6 +34,7 @@ import `in`.bipul.passman.otp.OtpSecret
 import `in`.bipul.passman.otp.Totp
 import `in`.bipul.passman.ui.theme.Depth
 import kotlinx.coroutines.delay
+import java.io.IOException
 
 /** The clock, ticking once a second while shown (for 2FA codes). */
 @Composable
@@ -75,4 +82,23 @@ fun CountdownRing(left: Int, period: Int) {
         }
         Text(left.toString(), style = MaterialTheme.typography.labelSmall, color = color)
     }
+}
+
+/** A picture from the photo picker, upright and small enough to scan for a QR code. */
+internal fun decodeQrPicture(context: Context, uri: Uri): Bitmap? = try {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val side = maxOf(info.size.width, info.size.height)
+            if (side > 2400) decoder.setTargetSampleSize(side / 1600)
+        }
+    } else {
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+    }
+} catch (_: IOException) {
+    null
+} catch (_: SecurityException) {
+    null
+} catch (_: OutOfMemoryError) {
+    null
 }

@@ -89,6 +89,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.19.1")
     // Fingerprint and face unlock: Android's biometric prompt, tied to a key in the Android Keystore.
     implementation("androidx.biometric:biometric:1.4.0")
+    // Android 14+ passkeys & Credential Manager provider (offline; no Play Services auth dependency).
+    implementation("androidx.credentials:credentials:1.6.0")
     // Scanning 2FA QR codes: CameraX for the camera, ZXing (offline, pure Java) to read the code.
     implementation("androidx.camera:camera-camera2:1.6.2")
     implementation("androidx.camera:camera-lifecycle:1.6.2")

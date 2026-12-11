@@ -1,10 +1,10 @@
 # PassManager
 
-A native Android password manager (Kotlin, Jetpack Compose, Material 3) with **zero network permissions**. Your vault lives in a single encrypted file on your phone, unlocked with your master password (or strong biometrics via Android Keystore), with Android Autofill, built-in TOTP 2FA codes, a password & passphrase generator, offline password health audit, multi-manager import/export, and automatic encrypted backup to a file you choose.
+A native Android password manager (Kotlin, Jetpack Compose, Material 3) with **zero network permissions**. Your vault lives in a single encrypted file on your phone, unlocked with your master password (or strong biometrics via Android Keystore), with Android Autofill, **Android 14+ Passkeys (WebAuthn / FIDO2)**, a dedicated **2FA Authenticator** tab (including Google Authenticator migration import), a password & passphrase generator, offline password health audit, multi-manager import/export, and automatic encrypted backup to a file you choose.
 
-| Vault | Generator | Health | Settings |
+| Vault | 2FA | Generator | Settings |
 |---|---|---|---|
-| Search (accents ignored), type & folder filters, favourites on top; **Logins** (with live TOTP codes and password history), **Notes**, **Cards** (with brand detection) and **Identities** | Random **Passwords** (with symbol, digit and ambiguous-character controls) and **Passphrases** (EFF 7,776-word list), plus an offline strength & entropy meter | Offline audit of **Weak**, **Reused** and **Unsecured HTTP** logins with an overall health score (no online breach check) | Security (auto-lock, biometrics, change master password, clipboard clear, screenshots), **Autofill**, **Automatic backup**, Import/Export, Trash and theme |
+| Search (accents ignored), type/passkey/2FA/folder filters, favourites on top, and a color-coded **Health** indicator bulb in the header; **Logins** (with passkeys, live TOTP codes, and password history), **Notes**, **Cards** (with brand detection) and **Identities** | Live ticking TOTP authenticator cards with countdown rings, one-tap copy, instant search, camera QR / screenshot / manual key setup, and **Google Authenticator** `otpauth-migration://` batch import | Random **Passwords** (with symbol, digit and ambiguous-character controls) and **Passphrases** (EFF 7,776-word list), plus an offline strength & entropy meter | Security (auto-lock, biometrics, change master password, clipboard clear, screenshots), **Autofill**, **Passkeys (Android 14+)**, **Automatic backup**, Import/Export, Trash and theme |
 
 ---
 
@@ -22,23 +22,24 @@ A native Android password manager (Kotlin, Jetpack Compose, Material 3) with **z
 ## Features
 
 - **Vault items:**
-  - **Logins:** username, password (with show/hide, strength indicator, inline generator, and 5-entry password history), multiple website URLs & Android app links (`androidapp://`), live TOTP 2FA codes, custom fields (text or hidden), folders, notes, and favourites.
+  - **Logins:** username, password (with show/hide, strength indicator, inline generator, and 5-entry password history), **passkeys**, multiple website URLs & Android app links (`androidapp://`), live TOTP 2FA codes, custom fields (text or hidden), folders, notes, and favourites.
   - **Secure notes, payment cards** (cardholder, formatted number with brand detection for Visa/Mastercard/Amex/Discover/RuPay/Diners/JCB, expiry, CVV, PIN), and **identities** (name, email, phone, company, address, ID numbers).
-  - **Search & filters:** accent-insensitive instant search across names, usernames, domains, notes, and custom fields; filter by type, favourites, or folder.
+  - **Search & filters:** accent-insensitive instant search across names, usernames, domains, passkey domains/accounts, notes, and custom fields; filter by type, **Passkeys**, **2FA codes**, favourites, or folder.
   - **Trash:** deleted items stay in Trash for 30 days before automatic purge (with restore and empty-trash controls).
-- **2FA Authenticator (TOTP):** RFC 6238 SHA-1 / SHA-256 / SHA-512, 6–8 digits, custom periods, and Steam Guard (`steam://`) support. Add by scanning a QR code with the camera (CameraX + offline ZXing with torch toggle), decoding a QR code from an image/screenshot, or typing an `otpauth://` URI / Base32 secret manually. Live countdown ring and one-tap copy.
+- **2FA Authenticator (TOTP):** dedicated **2FA** tab showing all active authenticator codes with live countdown rings, one-tap copy, and search. Supports RFC 6238 SHA-1 / SHA-256 / SHA-512, 6–8 digits, custom periods, Steam Guard (`steam://`), and **Google Authenticator** `otpauth-migration://` multi-account QR export. Add by scanning a QR code with the camera (CameraX + offline ZXing with torch toggle), decoding a QR code from an image/screenshot, or typing an `otpauth://` URI / Base32 secret manually; attach directly to an existing login or save as a new login.
+- **Passkeys (Android 14+):** full offline WebAuthn / FIDO2 passkey provider via Android's Credential Manager (`androidx.credentials`). Creates and signs ES256 (P-256) passkeys stored encrypted inside your vault (backed up automatically with your vault file), enforces WebAuthn RP ID / origin matching against the bundled Public Suffix List and an offline privileged-browser allowlist (Chrome, Firefox, Edge, Brave, Samsung Internet, Opera, Vivaldi, etc.), and supports importing existing passkeys from Bitwarden JSON exports. Enable under Android **Settings → Passwords, passkeys & accounts** (shortcut in PassManager **Settings → Passkeys**).
 - **Android Autofill:** works across native Android apps and 50+ Android browsers (Chrome, Firefox, Edge, Brave, Opera, Samsung Internet, Vivaldi, DuckDuckGo, Tor, etc.). Offers matching logins, inline unlock/search, "Remember this app" association, two-step sign-in capture, "Save / Update login", and per-site/app **Never save** lists.
   - **Chrome / Edge / Brave note:** On recent Chromium versions, enable third-party autofill in the browser via **Settings → Autofill services → Autofill using another service** so Chrome delegates sign-in forms to Android's Autofill framework.
 - **Generator & offline strength meter:** cryptographically secure (`SecureRandom`) random passwords (8–64 chars, uppercase/lowercase/digits/symbols, exclude ambiguous characters) and diceware passphrases (3–10 words from the EFF 7,776-word list, custom separator, capitalize, include number). Offline strength scoring checks length, character classes, keyboard/repeated/sequential patterns, and a bundled 10,000 common passwords list (including year/symbol suffixes).
-- **Password Health (offline):** audits active logins for weak passwords, reused passwords (grouped by shared secret), and `http://` websites (excluding local/LAN hosts), computing a 0–100 health score with one-tap navigation to fix each item.
+- **Password Health (offline):** a color-coded glowing lightbulb indicator in the Vault header reflects your vault's health score at a glance (green / amber / red) and opens the full audit of weak passwords, reused passwords (grouped by shared secret), and `http://` websites (excluding local/LAN hosts) with one-tap navigation to fix each item. Passkey-only and 2FA-only logins without a password don't penalize your score.
 - **Automatic encrypted backup:** pick or create a backup file once via SAF (Google Drive, OneDrive, or phone storage). Every vault change writes the encrypted vault file after a short debounce; switching to a new phone restores directly from the welcome screen via **Restore a backup**.
 
 ### Import & export formats
 
 | Format | Import | Export | Notes |
 |---|:-:|:-:|---|
-| **PassManager encrypted vault** `.json` | ✓ | ✓ | Full vault encrypted with your master password (logins, TOTP, history, notes, cards, identities, folders, never-save list) |
-| **Bitwarden** `.json` / `.csv` | ✓ | | Unencrypted JSON (logins, TOTP, password history, notes, cards, identities, folders) & CSV |
+| **PassManager encrypted vault** `.json` | ✓ | ✓ | Full vault encrypted with your master password (logins, passkeys, TOTP, history, notes, cards, identities, folders, never-save list) |
+| **Bitwarden** `.json` / `.csv` | ✓ | | Unencrypted JSON (logins, passkeys/`fido2Credentials`, TOTP, password history, notes, cards, identities, folders) & CSV |
 | **Chrome / Edge / Brave / Opera** `.csv` | ✓ | | Standard Chromium password CSV export |
 | **Firefox** `.csv` | ✓ | | Firefox Lockwise / password manager CSV export |
 | **LastPass** `.csv` | ✓ | | Includes TOTP secrets, folders, and secure notes |
@@ -55,7 +56,7 @@ Before importing, a preview counts items and duplicates, offers **Skip duplicate
 ## Stack
 
 - **Kotlin** on the Android SDK with **Jetpack Compose + Material 3** (dynamic Material You on Android 12+, light/dark/system theme)
-- Minimal dependencies: Compose BOM 2026.09, `activity-compose`, `core-ktx`, `biometric` 1.4.0, `camera-camera2`/`camera-lifecycle`/`camera-view` 1.6.2 (offline QR scan), `zxing:core` 3.5.4 (offline QR decode). All cryptography (Argon2id, BLAKE2b, AES-GCM wrapper), TOTP, CSV/JSON import/export, PSL domain matching, and strength/health analysis are written directly in Kotlin with zero network libraries.
+- Minimal dependencies: Compose BOM 2026.09, `activity-compose`, `core-ktx`, `biometric` 1.4.0, `credentials` 1.6.0 (Android 14+ Credential Manager / Passkeys), `camera-camera2`/`camera-lifecycle`/`camera-view` 1.6.2 (offline QR scan), `zxing:core` 3.5.4 (offline QR decode). All cryptography (Argon2id, BLAKE2b, AES-GCM wrapper, CBOR/COSE/ES256 WebAuthn), TOTP & `otpauth-migration://` decoding, CSV/JSON import/export, PSL domain matching, and strength/health analysis are written directly in Kotlin with zero network libraries.
 - **minSdk 26** (Android 8.0), **targetSdk 37** (Android 17), edge-to-edge, predictive back
 - Android Gradle Plugin 9.4 (built-in Kotlin), Gradle 9.8 wrapper, JDK 21
 - Tests: JUnit + Robolectric + BouncyCastle (test-only cross-verification of BLAKE2b & Argon2id)
@@ -77,13 +78,14 @@ PassManager/                               # repo root: metadata only
    ├─ gradlew, gradlew.bat, gradle/wrapper/
    └─ src/
       ├─ main/
-      │  ├─ AndroidManifest.xml            # CAMERA + biometric only (zero network permissions), Autofill service
+      │  ├─ AndroidManifest.xml            # CAMERA + biometric only (zero network permissions), Autofill & Credential Manager services
       │  ├─ java/in/bipul/passman/
       │  │  ├─ PassManagerApp.kt           # app-wide vault, settings, biometrics, clipboard, auto-lock, auto-backup
       │  │  ├─ MainActivity.kt             # Compose host, FLAG_SECURE, autofill exclusion
       │  │  ├─ crypto/                     # pure-Kotlin BLAKE2b, RFC 9106 Argon2id, AES-256-GCM, NFC MasterKey
-      │  │  ├─ vault/                      # Item model, ItemJson, VaultFile envelope, atomic Vault store
-      │  │  ├─ otp/                        # RFC 6238 Totp (SHA1/256/512 + Steam), offline ZXing QrCodes
+      │  │  ├─ vault/                      # Item/Passkey model, ItemJson, VaultFile envelope, atomic Vault store
+      │  │  ├─ otp/                        # RFC 6238 Totp (SHA1/256/512 + Steam + otpauth-migration), offline ZXing QrCodes
+      │  │  ├─ passkey/                    # pure-Kotlin CBOR, ES256 WebAuthn, privileged browsers, PassCredentialService, CredentialActivity
       │  │  ├─ generator/                  # Password/passphrase generator, EFF wordlist, offline StrengthMeter
       │  │  ├─ health/                     # offline HealthReport (weak, reused, HTTP, score)
       │  │  ├─ formats/                    # Csv, multi-manager Importer, Exporter, duplicate detection
@@ -91,13 +93,13 @@ PassManager/                               # repo root: metadata only
       │  │  ├─ backup/                     # one-way SAF AutoBackup (debounced encrypted vault writes)
       │  │  ├─ security/                   # BiometricUnlock, SecureClipboard, AutoLock, PasswordReminder
       │  │  ├─ data/Settings.kt            # app preferences
-      │  │  └─ ui/                         # App, Navigation, Theme, lock, vault, generator, health, scan, transfer, settings
+      │  │  └─ ui/                         # App, Navigation, Theme, lock, vault (+ AuthenticatorTab), generator, health, scan, transfer, settings
       │  └─ res/
       │     ├─ drawable/                   # Material Symbols vectors, adaptive launcher layers
       │     ├─ layout/autofill_item.xml    # RemoteViews row for Android Autofill suggestions
       │     ├─ mipmap-anydpi/ic_launcher.xml
-      │     ├─ raw/                        # wordlist.txt (EFF), common_passwords.txt, public_suffix_list.txt
-      │     └─ values*/, xml/              # colours, strings, themes, autofill_service, backup & extraction rules
+      │     ├─ raw/                        # wordlist.txt (EFF), common_passwords.txt, public_suffix_list.txt, privileged_apps.json
+      │     └─ values*/, xml/              # colours, strings, themes, autofill_service, credential_provider, backup & extraction rules
       └─ test/java/in/bipul/passman/       # JVM + Robolectric tests covering every package & manifest permissions
 ```
 
@@ -171,7 +173,8 @@ The APK lands at `app/build/outputs/apk/release/PassManager-release.apk`. Withou
 
 - **Android only** (8.0+).
 - **Your master password cannot be recovered.** There is no server, account, or reset link. Keep a written copy in a safe place; PassManager prompts you for it every 14 days even when fingerprint unlock is enabled.
-- **No breach check (by design).** Checking passwords against online breach databases requires internet access; PassManager intentionally has no network permissions, so the Health tab performs offline strength, reuse, and HTTP checks only.
+- **No breach check (by design).** Checking passwords against online breach databases requires internet access; PassManager intentionally has no network permissions, so Password Health performs offline strength, reuse, and HTTP checks only.
+- **Native-app Passkeys (offline trade-off).** For Android browsers in the bundled privileged allowlist, PassManager validates the website's RP ID against the verified web origin. For native Android apps, verifying Digital Asset Links (`/.well-known/assetlinks.json`) requires network access, which PassManager intentionally avoids — instead, PassManager shows the requesting app and site clearly for your confirmation before creating or using a passkey.
 - **One-way automatic backup.** Automatic backup writes your encrypted vault to one chosen file whenever the vault changes; it does not merge edits from two phones simultaneously. On a new phone, restore the backup file during setup and point automatic backup to it.
 - **Chrome / Chromium Autofill.** Chrome on Android defaults to Google Password Manager. To use PassManager in Chrome, open Chrome **Settings → Autofill services** and choose **Autofill using another service**.
 - **Toolchain:** `compileSdk` 37 with Compose BOM 2026.09 (Compose 1.12, Material 3 1.4). Newer Compose releases may require newer Android SDK platforms.
@@ -183,6 +186,7 @@ The APK lands at `app/build/outputs/apk/release/PassManager-release.apk`. Withou
 - **EFF Large Wordlist** (`res/raw/wordlist.txt`): Electronic Frontier Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 - **Public Suffix List** (`res/raw/public_suffix_list.txt`): Mozilla Foundation / contributors, [MPL 2.0](https://mozilla.org/MPL/2.0/).
 - **Common passwords list** (`res/raw/common_passwords.txt`): derived from SecLists (`10k-most-common`), MIT License.
+- **Privileged browser allowlist** (`res/raw/privileged_apps.json`): bundled offline browser signing-certificate allowlist for Android Credential Manager passkey origin verification.
 - **Icons:** Material Symbols (Google), Apache License 2.0.
 
 ---

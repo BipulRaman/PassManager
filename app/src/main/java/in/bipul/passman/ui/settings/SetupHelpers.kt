@@ -1,7 +1,10 @@
 package `in`.bipul.passman.ui.settings
 
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
+import android.credentials.CredentialManager
+import android.os.Build
 import android.provider.Settings
 import android.view.autofill.AutofillManager
 import androidx.core.net.toUri
@@ -21,12 +24,73 @@ import androidx.compose.ui.res.stringResource
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import `in`.bipul.passman.R
+import `in`.bipul.passman.passkey.PassCredentialService
 import `in`.bipul.passman.security.BiometricUnlock
 import `in`.bipul.passman.ui.LocalAppState
 import `in`.bipul.passman.ui.lock.BiometricOutcome
 import `in`.bipul.passman.ui.lock.authenticate
 import kotlinx.coroutines.launch
 import java.security.GeneralSecurityException
+
+/** Whether PassManager is enabled as an Android 14+ Credential Manager passkey provider. */
+@Stable
+class PasskeyStatus(val supported: Boolean, val enabled: Boolean, val openSettings: () -> Unit)
+
+@Composable
+fun rememberPasskeyStatus(): PasskeyStatus {
+    val app = LocalAppState.current
+    val context = LocalContext.current
+    var checks by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        checks++
+        onPauseOrDispose { }
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { checks++ }
+    val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+    val unavailable = stringResource(R.string.passkeys_settings_unavailable)
+    val enabled = remember(checks, supported) {
+        if (!supported) {
+            false
+        } else {
+            try {
+                val cm = context.getSystemService(CredentialManager::class.java)
+                cm?.isEnabledCredentialProviderService(ComponentName(context, PassCredentialService::class.java)) == true
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+    return PasskeyStatus(
+        supported = supported,
+        enabled = enabled,
+        openSettings = {
+            if (!supported) {
+                app.say(unavailable)
+            } else {
+                app.app.autoLock.allowLeaving()
+                val intents = buildList {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        add(Intent(Settings.ACTION_CREDENTIAL_PROVIDER).setData("package:${context.packageName}".toUri()))
+                    } else {
+                        add(Intent("android.settings.CREDENTIAL_PROVIDER").setData("package:${context.packageName}".toUri()))
+                    }
+                    add(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData("package:${context.packageName}".toUri()))
+                }
+                var launched = false
+                for (intent in intents) {
+                    try {
+                        launcher.launch(intent)
+                        launched = true
+                        break
+                    } catch (_: ActivityNotFoundException) {
+                        // Try next fallback intent.
+                    }
+                }
+                if (!launched) app.say(unavailable)
+            }
+        },
+    )
+}
 
 /** Whether PassManager is Android's autofill service, and the way to make it so. */
 @Stable

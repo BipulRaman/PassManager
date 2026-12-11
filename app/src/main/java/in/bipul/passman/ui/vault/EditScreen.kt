@@ -1,10 +1,5 @@
 package `in`.bipul.passman.ui.vault
 
-import android.graphics.ImageDecoder
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -92,7 +87,6 @@ import `in`.bipul.passman.vault.VaultState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
 
 /** What's being edited. Kept in memory only: never in the activity's saved state, which Android may write out. */
 @Stable
@@ -134,11 +128,17 @@ class EditState(val original: Item?, val type: ItemType, folder: String) {
 
     fun changed(): Boolean = !build("").sameContent(baseline)
 
-    /** Sets the 2FA key from a QR code or a typed key; false if [text] isn't one. */
+    /** Sets the 2FA key from a QR code or a typed key; false if [text] isn't a single TOTP. */
     fun setTotp(text: String): Boolean {
         val trimmed = text.trim()
-        val otp = Totp.parse(trimmed) ?: return false
-        val stored = if (trimmed.contains("://")) trimmed else Base32.encode(otp.secret)
+        val parsed = Totp.parseAll(trimmed)
+        if (parsed.size != 1) return false
+        val otp = parsed.first()
+        val stored = when {
+            trimmed.startsWith("otpauth-migration://", ignoreCase = true) -> Totp.uri(otp)
+            trimmed.contains("://") -> trimmed
+            else -> Base32.encode(otp.secret)
+        }
         login = login.copy(totp = stored, username = login.username.ifBlank { otp.account })
         if (name.isBlank() && otp.issuer.isNotBlank()) name = otp.issuer
         return true
@@ -200,7 +200,7 @@ fun EditScreen(screen: Screen.Edit, state: VaultState.Open) {
             TextInput(edit.name, { edit.name = it }, stringResource(R.string.name), capitalize = true)
             FolderInput(edit.folder, state.folders) { edit.folder = it }
             when (screen.type) {
-                ItemType.LOGIN -> LoginEditor(edit)
+                ItemType.LOGIN -> LoginEditor(edit, startTotp = screen.startTotp)
                 ItemType.CARD -> CardEditor(edit)
                 ItemType.IDENTITY -> IdentityEditor(edit)
                 ItemType.NOTE -> Unit
@@ -292,24 +292,26 @@ private fun FolderInput(value: String, folders: List<String>, onValueChange: (St
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LoginEditor(edit: EditState) {
+private fun LoginEditor(edit: EditState, startTotp: Boolean = false) {
     val context = LocalContext.current
     val app = LocalAppState.current
     var generator by remember { mutableStateOf(false) }
-    var totpSheet by remember { mutableStateOf(false) }
+    var totpSheet by remember { mutableStateOf(startTotp) }
     var scanning by remember { mutableStateOf(false) }
     var typingKey by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val meter = remember { StrengthMeter.get(context) }
     val strength = remember(edit.login.password) { meter.estimate(edit.login.password) }
     val notTotp = stringResource(R.string.totp_invalid)
+    val multiTotp = stringResource(R.string.totp_migration_use_tab)
     val noQr = stringResource(R.string.qr_not_found)
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val text = withContext(Dispatchers.Default) { decodePicture(context, uri)?.let(QrCodes::decode) }
+            val text = withContext(Dispatchers.Default) { decodeQrPicture(context, uri)?.let(QrCodes::decode) }
             when {
                 text == null -> app.say(noQr)
+                Totp.parseAll(text).size > 1 -> app.say(multiTotp)
                 !edit.setTotp(text) -> app.say(notTotp)
             }
         }
@@ -351,6 +353,35 @@ private fun LoginEditor(edit: EditState) {
                 }
                 IconButton(onClick = { totpSheet = true }) { PassIcon(R.drawable.ic_edit, stringResource(R.string.totp_change)) }
                 IconButton(onClick = { edit.login = edit.login.copy(totp = "") }) { PassIcon(R.drawable.ic_delete, stringResource(R.string.totp_remove)) }
+            }
+        }
+    }
+
+    if (edit.login.passkeys.isNotEmpty()) {
+        SectionTitle(stringResource(R.string.passkeys), Modifier.padding(top = 4.dp))
+        FieldCard {
+            edit.login.passkeys.forEach { pk ->
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PassIcon(R.drawable.ic_passkey, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(pk.rpName.ifBlank { pk.rpId }, style = MaterialTheme.typography.bodyLarge)
+                        val subtitle = listOf(pk.userName, pk.rpId).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                        if (subtitle.isNotEmpty()) {
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    IconButton(onClick = {
+                        edit.login = edit.login.copy(
+                            passkeys = edit.login.passkeys.filterNot { it.credentialId == pk.credentialId },
+                        )
+                    }) {
+                        PassIcon(R.drawable.ic_delete, stringResource(R.string.remove))
+                    }
+                }
             }
         }
     }
@@ -411,7 +442,11 @@ private fun LoginEditor(edit: EditState) {
     if (scanning) {
         QrScanDialog(
             onResult = { text ->
-                if (edit.setTotp(text)) {
+                if (Totp.parseAll(text).size > 1) {
+                    scanning = false
+                    app.say(multiTotp)
+                    true
+                } else if (edit.setTotp(text)) {
                     scanning = false
                     true
                 } else {
@@ -461,25 +496,6 @@ private fun SheetOption(icon: Int, text: String, onClick: () -> Unit) {
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable(onClick = onClick),
     )
-}
-
-/** A picture from the photo picker, upright and small enough to scan. */
-private fun decodePicture(context: android.content.Context, uri: Uri): Bitmap? = try {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            val side = maxOf(info.size.width, info.size.height)
-            if (side > 2400) decoder.setTargetSampleSize(side / 1600)
-        }
-    } else {
-        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-    }
-} catch (e: IOException) {
-    null
-} catch (e: SecurityException) {
-    null
-} catch (e: OutOfMemoryError) {
-    null
 }
 
 @Composable

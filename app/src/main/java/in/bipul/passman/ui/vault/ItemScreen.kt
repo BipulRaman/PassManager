@@ -60,6 +60,7 @@ import `in`.bipul.passman.ui.components.typeName
 import `in`.bipul.passman.ui.theme.Depth
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
+import `in`.bipul.passman.vault.Passkey
 import java.text.DateFormat
 import java.util.Date
 
@@ -142,6 +143,7 @@ fun ItemScreen(item: Item?) {
                 ItemType.IDENTITY -> item { IdentityFields(item) }
                 ItemType.NOTE -> Unit
             }
+            if (item.type == ItemType.LOGIN && item.login.passkeys.isNotEmpty()) item { PasskeysSection(item) }
             if (item.type == ItemType.LOGIN && item.login.uris.isNotEmpty()) item { Websites(item) }
             if (item.notes.isNotEmpty()) {
                 item {
@@ -201,10 +203,13 @@ private fun Heading(item: Item) {
 
 @Composable
 private fun LoginFields(item: Item) {
+    val app = LocalAppState.current
     val context = LocalContext.current
     val now = rememberTicker()
     val strength = remember(item.login.password) { StrengthMeter.get(context).estimate(item.login.password) }
     val otp = remember(item.login.totp) { Totp.parse(item.login.totp) }
+    val hasCredentials = item.login.username.isNotBlank() || item.login.password.isNotBlank() || item.login.totp.isNotBlank()
+    if (!hasCredentials && item.inTrash) return
     FieldCard {
         FieldRow(stringResource(R.string.username), item.login.username)
         FieldRow(
@@ -216,8 +221,9 @@ private fun LoginFields(item: Item) {
             },
         )
         if (otp != null) {
-            HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            val app = LocalAppState.current
+            if (item.login.username.isNotBlank() || item.login.password.isNotBlank()) {
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            }
             val label = stringResource(R.string.totp_code)
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -229,7 +235,88 @@ private fun LoginFields(item: Item) {
             }
         } else if (item.login.totp.isNotBlank()) {
             FieldRow(stringResource(R.string.totp_secret), item.login.totp, secret = true)
+        } else if (!item.inTrash) {
+            if (item.login.username.isNotBlank() || item.login.password.isNotBlank()) {
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            TextButton(
+                onClick = { app.nav.push(Screen.Edit(item.id, item.type, startTotp = true)) },
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                PassIcon(R.drawable.ic_timer, null, Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text(stringResource(R.string.totp_add))
+            }
         }
+    }
+}
+
+@Composable
+private fun PasskeysSection(item: Item) {
+    val app = LocalAppState.current
+    val format = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    var deleting by remember { mutableStateOf<Passkey?>(null) }
+    val deletedMsg = stringResource(R.string.passkey_deleted)
+    FieldCard {
+        item.login.passkeys.forEachIndexed { index, pk ->
+            if (index > 0) {
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PassIcon(R.drawable.ic_passkey, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.size(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        pk.rpName.ifBlank { pk.rpId },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    val userLine = listOf(pk.userName, pk.rpId)
+                        .filter { it.isNotBlank() }
+                        .distinct()
+                        .joinToString(" · ")
+                    if (userLine.isNotEmpty()) {
+                        Text(userLine, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val usage = if (pk.lastUsed > 0) {
+                        stringResource(R.string.passkey_last_used, format.format(Date(pk.lastUsed)))
+                    } else if (pk.created > 0) {
+                        stringResource(R.string.created_on, format.format(Date(pk.created)))
+                    } else {
+                        stringResource(R.string.passkey_never_used)
+                    }
+                    Text(usage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (!item.inTrash) {
+                    IconButton(onClick = { deleting = pk }) {
+                        PassIcon(R.drawable.ic_delete, stringResource(R.string.delete), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+    deleting?.let { pk ->
+        ConfirmDialog(
+            title = stringResource(R.string.passkey_delete_title),
+            text = stringResource(R.string.passkey_delete_text, pk.rpName.ifBlank { pk.rpId }),
+            confirm = stringResource(R.string.delete),
+            danger = true,
+            onConfirm = {
+                deleting = null
+                val updated = item.copy(
+                    login = item.login.copy(
+                        passkeys = item.login.passkeys.filterNot { it.credentialId == pk.credentialId },
+                    ),
+                )
+                app.launch {
+                    app.vault.save(updated)
+                    app.say(deletedMsg)
+                }
+            },
+            onDismiss = { deleting = null },
+        )
     }
 }
 

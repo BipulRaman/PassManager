@@ -53,6 +53,7 @@ private enum class SettingsDialog { AUTO_LOCK, CLIPBOARD, THEME, DELETE, DELETE_
 fun SettingsTab(state: VaultState.Open, prefs: Preferences, transfer: Transfer) {
     val app = LocalAppState.current
     val autofill = rememberAutofillStatus()
+    val passkeys = rememberPasskeyStatus()
     val biometric = rememberBiometricSetup()
     val backup by app.app.backup.states.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
@@ -92,8 +93,21 @@ fun SettingsTab(state: VaultState.Open, prefs: Preferences, transfer: Transfer) 
             Setting(R.drawable.ic_lock, stringResource(R.string.lock_now), null) { app.vault.lock() }
         }
 
-        SectionTitle(stringResource(R.string.settings_autofill))
+        SectionTitle(stringResource(R.string.settings_autofill_passkeys))
         Group {
+            Setting(
+                icon = R.drawable.ic_passkey,
+                title = stringResource(R.string.setting_passkeys),
+                subtitle = stringResource(
+                    when {
+                        !passkeys.supported -> R.string.setting_passkeys_unsupported
+                        passkeys.enabled -> R.string.setting_passkeys_on
+                        else -> R.string.setting_passkeys_off
+                    },
+                ),
+                enabled = passkeys.supported,
+                onClick = passkeys.openSettings,
+            )
             Setting(
                 icon = R.drawable.ic_keyboard,
                 title = stringResource(R.string.setting_autofill),

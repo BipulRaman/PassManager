@@ -10,12 +10,16 @@ import `in`.bipul.passman.vault.Login
 import `in`.bipul.passman.vault.NewerVaultException
 import `in`.bipul.passman.vault.NotVaultException
 import `in`.bipul.passman.vault.OldPassword
+import `in`.bipul.passman.vault.Passkey
 import `in`.bipul.passman.vault.VaultFile
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.nio.ByteBuffer
 import java.time.Instant
 import java.time.format.DateTimeParseException
+import java.util.Base64
+import java.util.UUID
 
 /** Where an import came from, as detected from the file's contents (its name doesn't matter). */
 enum class ImportSource {
@@ -267,9 +271,12 @@ object Importer {
                     val history = o.optJSONArray("passwordHistory")?.let { a ->
                         (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { OldPassword(text(it, "password"), time(it.optString("lastUsedDate")) ?: updated) }
                     }.orEmpty()
+                    val passkeys = l.optJSONArray("fido2Credentials")?.let { a ->
+                        (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let { p -> passkey(p, created) } }
+                    }.orEmpty()
                     base.copy(
                         type = ItemType.LOGIN,
-                        login = Login(text(l, "username"), text(l, "password"), uris, text(l, "totp"), history.take(Login.HISTORY_SIZE)),
+                        login = Login(text(l, "username"), text(l, "password"), uris, text(l, "totp"), history.take(Login.HISTORY_SIZE), passkeys),
                     )
                 }
                 2 -> base
@@ -326,6 +333,54 @@ object Importer {
             }
         }
 
+        private fun passkey(o: JSONObject, fallbackCreated: Long): Passkey? {
+            val rpId = text(o, "rpId")
+            val rawCredId = text(o, "credentialId")
+            val rawKey = text(o, "keyValue")
+            if (rpId.isBlank() || rawCredId.isBlank() || rawKey.isBlank()) return null
+            val curve = text(o, "keyCurve")
+            if (curve.isNotBlank() && !curve.equals("P-256", ignoreCase = true)) return null
+            val credId = normalizeCredentialId(rawCredId) ?: return null
+            val privateKey = normalizeBase64Url(rawKey) ?: return null
+            val userHandle = normalizeBase64Url(text(o, "userHandle")).orEmpty()
+            val counter = text(o, "counter").toLongOrNull() ?: o.optLong("counter", 0L)
+            return Passkey(
+                credentialId = credId,
+                rpId = rpId,
+                rpName = text(o, "rpName"),
+                userHandle = userHandle,
+                userName = text(o, "userName"),
+                userDisplayName = text(o, "userDisplayName"),
+                privateKey = privateKey,
+                created = time(text(o, "creationDate")) ?: fallbackCreated,
+                signCount = counter.coerceAtLeast(0L),
+            )
+        }
+
+        private fun normalizeCredentialId(raw: String): String? {
+            val trimmed = raw.trim()
+            return try {
+                val uuid = UUID.fromString(trimmed)
+                val bytes = ByteBuffer.allocate(16).putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
+                Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+            } catch (_: IllegalArgumentException) {
+                normalizeBase64Url(trimmed)
+            }
+        }
+
+        private fun normalizeBase64Url(raw: String): String? {
+            val clean = raw.trim().filterNot(Char::isWhitespace)
+            if (clean.isEmpty()) return ""
+            return try {
+                val std = clean.replace('-', '+').replace('_', '/')
+                val padded = std + "=".repeat((4 - std.length % 4) % 4)
+                val bytes = Base64.getDecoder().decode(padded)
+                Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+            } catch (_: IllegalArgumentException) {
+                null
+            }
+        }
+
         private fun text(o: JSONObject, name: String): String = if (o.isNull(name)) "" else o.optString(name)
 
         private fun time(value: String): Long? = if (value.isBlank() || value == "null") null else try {
@@ -344,7 +399,9 @@ object Duplicates {
             "login",
             item.login.username.trim().lowercase(),
             item.login.password,
+            item.login.totp.trim(),
             item.login.uris.mapNotNull { Domains.hostOf(it)?.removePrefix("www.") ?: Domains.appOf(it) }.sorted().joinToString(","),
+            item.login.passkeys.map { "${it.rpId.lowercase()}:${it.credentialId}" }.sorted().joinToString(","),
         ).joinToString("\u0000")
         ItemType.NOTE -> listOf("note", item.name.trim().lowercase(), item.notes.trim()).joinToString("\u0000")
         ItemType.CARD -> listOf("card", item.card.number.filter(Char::isDigit)).joinToString("\u0000")

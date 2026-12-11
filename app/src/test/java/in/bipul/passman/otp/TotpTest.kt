@@ -97,4 +97,55 @@ class TotpTest {
         assertEquals(1, Totp.secondsLeft(secret, 29_500L))
         assertEquals(30, Totp.secondsLeft(secret, 30_000L))
     }
+
+    @Test
+    fun `parseAll decodes Google Authenticator otpauth-migration payloads and skips HOTP`() {
+        fun protoField(fieldNum: Int, bytes: ByteArray): ByteArray {
+            val tag = ((fieldNum shl 3) or 2).toByte()
+            return byteArrayOf(tag, bytes.size.toByte()) + bytes
+        }
+        fun protoVarint(fieldNum: Int, value: Int): ByteArray =
+            byteArrayOf(((fieldNum shl 3) or 0).toByte(), value.toByte())
+
+        val key1 = "12345678901234567890".toByteArray(Charsets.US_ASCII)
+        val key2 = "ABCDEFGHIJKLMNOPQRST".toByteArray(Charsets.US_ASCII)
+        val totp1 = protoField(1, key1) +
+            protoField(2, "GitHub:alice@example.com".toByteArray()) +
+            protoField(3, "GitHub".toByteArray()) +
+            protoVarint(4, 1) + // SHA1
+            protoVarint(5, 1) + // 6 digits
+            protoVarint(6, 2)   // TOTP
+        val hotpSkipped = protoField(1, key2) +
+            protoField(2, "CounterOnly".toByteArray()) +
+            protoVarint(6, 1) // HOTP
+        val totp2 = protoField(1, key2) +
+            protoField(2, "Cloudflare:ops@example.com".toByteArray()) +
+            protoVarint(4, 2) + // SHA256
+            protoVarint(5, 2) + // 8 digits
+            protoVarint(6, 2)   // TOTP
+        val payload = protoField(1, totp1) + protoField(1, hotpSkipped) + protoField(1, totp2)
+        val encoded = java.net.URLEncoder.encode(java.util.Base64.getEncoder().encodeToString(payload), "UTF-8")
+        val uri = "otpauth-migration://offline?data=$encoded"
+
+        val parsed = Totp.parseAll(uri)
+        assertEquals(2, parsed.size)
+        assertEquals("GitHub", parsed[0].issuer)
+        assertEquals("alice@example.com", parsed[0].account)
+        assertEquals("SHA1", parsed[0].algorithm)
+        assertEquals(6, parsed[0].digits)
+        assertArrayEquals(key1, parsed[0].secret)
+
+        assertEquals("Cloudflare", parsed[1].issuer)
+        assertEquals("ops@example.com", parsed[1].account)
+        assertEquals("SHA256", parsed[1].algorithm)
+        assertEquals(8, parsed[1].digits)
+        assertArrayEquals(key2, parsed[1].secret)
+
+        // Multi-account migration returns null from single-entry parse(), single-account succeeds.
+        assertNull(Totp.parse(uri))
+        val singlePayload = protoField(1, totp1)
+        val singleUri = "otpauth-migration://offline?data=" +
+            java.net.URLEncoder.encode(java.util.Base64.getEncoder().encodeToString(singlePayload), "UTF-8")
+        assertEquals("GitHub", Totp.parse(singleUri)?.issuer)
+    }
 }

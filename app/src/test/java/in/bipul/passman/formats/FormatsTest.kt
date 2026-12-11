@@ -63,7 +63,23 @@ class FormatsTest {
                   "passwordHistory": [{"password": "old", "lastUsedDate": "2024-01-01T00:00:00Z"}],
                   "login": {
                     "username": "alice", "password": "pw", "totp": "JBSWY3DPEHPK3PXP",
-                    "uris": [{"uri": "https://github.com"}]
+                    "uris": [{"uri": "https://github.com"}],
+                    "fido2Credentials": [
+                      {
+                        "credentialId": "Y3JlZC0x",
+                        "keyType": "public-key",
+                        "keyAlgorithm": "ECDSA",
+                        "keyCurve": "P-256",
+                        "keyValue": "cGtjczgtZGVy",
+                        "rpId": "github.com",
+                        "rpName": "GitHub",
+                        "userHandle": "dXNlci0x",
+                        "userName": "alice",
+                        "userDisplayName": "Alice",
+                        "counter": "4",
+                        "creationDate": "2025-01-15T12:00:00Z"
+                      }
+                    ]
                   }
                 },
                 {"type": 2, "name": "Secret Note", "notes": "hello"},
@@ -85,6 +101,15 @@ class FormatsTest {
         assertEquals(1, login.fields.size)
         assertTrue(login.fields[0].hidden)
         assertEquals(1, login.login.history.size)
+        assertEquals(1, login.login.passkeys.size)
+        val pk = login.login.passkeys.single()
+        assertEquals("Y3JlZC0x", pk.credentialId)
+        assertEquals("github.com", pk.rpId)
+        assertEquals("GitHub", pk.rpName)
+        assertEquals("alice", pk.userName)
+        assertEquals("cGtjczgtZGVy", pk.privateKey)
+        assertEquals(4L, pk.signCount)
+        assertTrue(pk.created > 0L)
         assertEquals(ItemType.NOTE, res.items[1].type)
         assertEquals(ItemType.CARD, res.items[2].type)
         assertEquals("3714", res.items[2].card.number)

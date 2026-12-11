@@ -29,6 +29,8 @@
     <string name="cd_show">Show</string>
     <string name="cd_hide">Hide</string>
     <string name="cd_clear_search">Clear search</string>
+    <string name="cd_vault_health">Vault health</string>
+    <string name="cd_vault_health_score">Vault health: %1$d out of 100</string>
     <string name="file_unreadable">That file couldn\'t be read.</string>
     <string name="untitled">Untitled</string>
     <string name="cannot_open">Nothing on this phone can open that.</string>
@@ -36,9 +38,9 @@
 
     <!-- Welcome and setup -->
     <string name="welcome_title">Welcome to PassManager</string>
-    <string name="welcome_text">Your passwords, 2FA codes, cards and notes, in a vault on this phone that only your master password opens.</string>
+    <string name="welcome_text">Your passwords, passkeys, 2FA codes, cards and notes, in a vault on this phone that only your master password opens.</string>
     <string name="welcome_point_encrypted">Encrypted with Argon2id and AES-256, on this phone</string>
-    <string name="welcome_point_autofill">Fills in passwords in apps and browsers</string>
+    <string name="welcome_point_autofill">Fills in passwords and passkeys in apps and browsers</string>
     <string name="welcome_point_offline">No account, no cloud, no internet access at all</string>
     <string name="create_vault">Create a new vault</string>
     <string name="restore_backup">Restore from a backup</string>
@@ -78,6 +80,7 @@
 
     <!-- Tabs -->
     <string name="tab_vault">Vault</string>
+    <string name="tab_authenticator">2FA</string>
     <string name="tab_generator">Generator</string>
     <string name="tab_health">Health</string>
     <string name="tab_settings">Settings</string>
@@ -88,6 +91,8 @@
     <string name="favorites">Favourites</string>
     <string name="filter_all">All</string>
     <string name="filter_logins">Logins</string>
+    <string name="filter_passkeys">Passkeys</string>
+    <string name="filter_totp">2FA</string>
     <string name="filter_notes">Notes</string>
     <string name="filter_cards">Cards</string>
     <string name="filter_identities">Identities</string>
@@ -97,11 +102,14 @@
     <string name="choose_folder">Choose a folder</string>
     <string name="no_results">Nothing matches</string>
     <string name="new_item">New</string>
+    <string name="new_totp_title">2FA code</string>
+    <string name="new_totp_hint">Scan a QR code, enter a key or import from Google Authenticator</string>
     <string name="vault_empty_title">Your vault is empty</string>
     <string name="vault_empty_text">Add your first login, or bring your passwords over from Google, Chrome, Bitwarden, 1Password, KeePass, LastPass and others.</string>
     <string name="import_passwords">Import passwords</string>
     <string name="get_started">Get started</string>
     <string name="step_autofill">Fill in passwords in apps and browsers</string>
+    <string name="step_passkeys">Turn on passkeys in apps and browsers</string>
     <string name="step_biometric">Unlock with fingerprint or face</string>
     <string name="step_backup">Back up automatically</string>
     <string name="step_import">Import your passwords</string>
@@ -192,11 +200,62 @@
     <string name="totp_key">Enter the setup key</string>
     <string name="totp_key_text">Type the key the website shows under its QR code (letters A–Z and digits 2–7), or paste an otpauth:// link.</string>
     <string name="totp_invalid">That isn\'t a 2FA setup code</string>
+    <string name="totp_migration_use_tab">That QR code has several accounts. Scan it from the 2FA tab to import them all.</string>
     <string name="qr_not_found">No QR code found in that picture</string>
     <string name="scan_hint">Point the camera at the QR code</string>
     <string name="camera_needed">PassManager needs the camera to scan QR codes. Nothing it sees is kept or sent anywhere.</string>
     <string name="allow_camera">Allow the camera</string>
     <string name="torch">Torch</string>
+
+    <!-- 2FA Authenticator tab -->
+    <string name="auth_title">2FA codes</string>
+    <string name="auth_search_hint">Search 2FA codes</string>
+    <string name="auth_add">Add 2FA</string>
+    <string name="auth_empty_title">No 2FA codes yet</string>
+    <string name="auth_empty_text">Scan a website\'s QR code, pick a screenshot, enter a setup key, or import from Google Authenticator.</string>
+    <string name="auth_tap_to_copy">Tap any code to copy</string>
+    <string name="auth_open_item">Open login</string>
+    <string name="auth_save_title">Save 2FA code</string>
+    <string name="auth_save_where">Attach to an existing login or save a new one</string>
+    <string name="auth_create_new">Save as a new login</string>
+    <string name="auth_saved">2FA code saved</string>
+    <string name="auth_service_name">Service name</string>
+    <string name="auth_account_optional">Account (optional)</string>
+    <string name="auth_import_title">Import 2FA codes</string>
+    <string name="auth_open_tab">Open 2FA tab</string>
+
+    <!-- Passkeys & Credential Manager -->
+    <string name="passkeys">Passkeys</string>
+    <string name="passkey_empty_title">No passkeys yet</string>
+    <string name="passkey_empty_text">Turn on PassManager in your phone\'s passkey settings, then create a passkey on any website or app — or import them from Bitwarden.</string>
+    <string name="passkey_empty_old_android">Passkeys need Android 14 or newer to sign in automatically. Any passkeys you import from Bitwarden are still stored safely here.</string>
+    <string name="passkey_open_settings">Passkey settings</string>
+    <string name="passkey_last_used">Last used %1$s</string>
+    <string name="passkey_never_used">Not used yet</string>
+    <string name="passkey_delete_title">Delete passkey?</string>
+    <string name="passkey_delete_text">You won\'t be able to sign in to %1$s with this passkey any more. Make sure you have another way into your account first.</string>
+    <string name="passkey_deleted">Passkey deleted</string>
+    <string name="passkey_create_title">Save passkey</string>
+    <string name="passkey_save_where">Save to</string>
+    <string name="passkey_create_new_login">Create a new login</string>
+    <string name="passkey_save_button">Save passkey</string>
+    <string name="passkey_saved">Passkey saved in PassManager</string>
+    <string name="passkey_signin_title">Sign in with passkey</string>
+    <string name="passkey_signin_button">Sign in</string>
+    <string name="passkey_already_exists">A passkey for this account already exists in PassManager.</string>
+    <string name="passkey_missing">That passkey is no longer in your vault.</string>
+    <string name="passkey_offline_app_title">Requested by %1$s</string>
+    <string name="passkey_offline_app_body">Package: %1$s\nPassManager stays offline and can\'t verify app-to-domain links automatically. Only continue if you trust this app for %2$s.</string>
+    <string name="credential_unlock_title">Unlock PassManager</string>
+    <string name="credential_no_vault">Open PassManager and create your vault first.</string>
+    <string name="credential_save_passkey_desc">Save passkey in PassManager</string>
+    <string name="credential_save_password_desc">Save password in PassManager</string>
+    <string name="settings_autofill_passkeys">Autofill and passkeys</string>
+    <string name="setting_passkeys">Passkeys</string>
+    <string name="setting_passkeys_on">On: PassManager creates and signs in with passkeys</string>
+    <string name="setting_passkeys_off">Off: tap to turn on PassManager in Passwords, passkeys, and autofill</string>
+    <string name="setting_passkeys_unsupported">Requires Android 14 or newer</string>
+    <string name="passkeys_settings_unavailable">Open your phone\'s Settings → Passwords, passkeys, and autofill, then turn on PassManager.</string>
 
     <!-- Generator -->
     <string name="regenerate">New one</string>
@@ -240,7 +299,6 @@
 
     <!-- Settings -->
     <string name="settings_security">Security</string>
-    <string name="settings_autofill">Autofill</string>
     <string name="settings_backup">Backup and transfer</string>
     <string name="settings_appearance">Appearance</string>
     <string name="settings_about">About</string>
@@ -395,6 +453,14 @@
     <string name="about_licences_text">PassManager is free software under the MIT licence.\n\nIt includes: the EFF\'s long word list for passphrases (Electronic Frontier Foundation, CC BY 3.0 US); the Public Suffix List (Mozilla Public License 2.0); the 10,000 most common passwords from SecLists (Daniel Miessler, MIT licence); ZXing, AndroidX, CameraX and Jetpack Compose (Apache License 2.0); and Material Symbols icons (Apache License 2.0).</string>
 
     <!-- Plurals -->
+    <plurals name="auth_imported">
+        <item quantity="one">Imported %d 2FA code</item>
+        <item quantity="other">Imported %d 2FA codes</item>
+    </plurals>
+    <plurals name="auth_import_summary">
+        <item quantity="one">Found %d authenticator code. Save it to your vault?</item>
+        <item quantity="other">Found %d authenticator codes. Save them to your vault?</item>
+    </plurals>
     <plurals name="count_logins">
         <item quantity="one">%d login</item>
         <item quantity="other">%d logins</item>

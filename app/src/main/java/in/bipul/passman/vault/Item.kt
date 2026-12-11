@@ -20,6 +20,27 @@ data class CustomField(val name: String, val value: String, val hidden: Boolean 
 /** A password a login had before, kept so a change that didn't take on the website can be undone. */
 data class OldPassword(val password: String, val replaced: Long)
 
+/** A WebAuthn / FIDO2 passkey stored in the encrypted vault (EC P-256 / ES256). */
+data class Passkey(
+    /** Credential ID, base64url (no padding). */
+    val credentialId: String,
+    /** Relying party ID, e.g. "github.com". */
+    val rpId: String,
+    /** Relying party display name, e.g. "GitHub". */
+    val rpName: String = "",
+    /** WebAuthn user.id, base64url (no padding). */
+    val userHandle: String,
+    /** Account identifier shown in the passkey picker (email or username). */
+    val userName: String = "",
+    /** Human-readable display name for the account. */
+    val userDisplayName: String = "",
+    /** PKCS#8-encoded EC P-256 private key, base64url (no padding). */
+    val privateKey: String,
+    val created: Long = 0,
+    val lastUsed: Long = 0,
+    val signCount: Long = 0,
+)
+
 data class Login(
     val username: String = "",
     val password: String = "",
@@ -28,6 +49,7 @@ data class Login(
     /** The 2FA secret: an otpauth:// URI, or a bare Base32 key. */
     val totp: String = "",
     val history: List<OldPassword> = emptyList(),
+    val passkeys: List<Passkey> = emptyList(),
 ) {
     companion object {
         const val APP_SCHEME = "androidapp://"
