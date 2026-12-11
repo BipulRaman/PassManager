@@ -1,0 +1,60 @@
+package `in`.bipul.passman
+
+import android.app.Application
+import android.content.Context
+import `in`.bipul.passman.backup.AutoBackup
+import `in`.bipul.passman.data.Settings
+import `in`.bipul.passman.security.AutoLock
+import `in`.bipul.passman.security.BiometricUnlock
+import `in`.bipul.passman.security.PasswordReminder
+import `in`.bipul.passman.security.SecureClipboard
+import `in`.bipul.passman.vault.Vault
+import `in`.bipul.passman.vault.VaultLockedException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.io.File
+
+/** Holds the vault and the services around it, shared by the app's screens and its autofill service. */
+class PassManagerApp : Application() {
+
+    /** Work that outlives a screen (a backup due a few seconds after a change). */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val settings: Settings by lazy { Settings(getSharedPreferences("settings", MODE_PRIVATE)) }
+
+    val vault: Vault by lazy { Vault(File(filesDir, "vault")) }
+
+    val biometric: BiometricUnlock by lazy { BiometricUnlock(this, noBackupFilesDir) }
+
+    /** Kept out of Android's backups (see the backup rules), like the backup file's settings. */
+    val reminder: PasswordReminder by lazy { PasswordReminder(getSharedPreferences("security", MODE_PRIVATE)) }
+
+    val clipboard: SecureClipboard by lazy { SecureClipboard(this, settings) }
+
+    val autoLock: AutoLock by lazy { AutoLock(vault, settings) }
+
+    val backup: AutoBackup by lazy { AutoBackup(this, vault, getSharedPreferences("backup", MODE_PRIVATE), scope) }
+
+    override fun onCreate() {
+        super.onCreate()
+        registerActivityLifecycleCallbacks(autoLock)
+        scope.launch { vault.load() }
+        backup.start()
+    }
+
+    /** The vault was just unlocked: the password reminder restarts (if the password was typed), and old Trash goes. */
+    fun unlocked(withPassword: Boolean) {
+        if (withPassword) reminder.passwordUsed()
+        scope.launch {
+            try {
+                vault.purgeTrash()
+            } catch (e: VaultLockedException) {
+                // Locked again already.
+            }
+        }
+    }
+}
+
+val Context.passApp: PassManagerApp get() = applicationContext as PassManagerApp

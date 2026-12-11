@@ -1,0 +1,406 @@
+package `in`.bipul.passman.vault
+
+import `in`.bipul.passman.crypto.Aead
+import `in`.bipul.passman.crypto.BadKeyException
+import `in`.bipul.passman.crypto.Bytes
+import `in`.bipul.passman.crypto.KdfParams
+import `in`.bipul.passman.crypto.MasterKey
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONException
+import java.io.File
+import java.io.FileNotFoundException
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+
+sealed interface VaultState {
+    data object Loading : VaultState
+
+    /** No vault on this phone yet: create one, or restore a backup. */
+    data object None : VaultState
+
+    data object Locked : VaultState
+
+    /** The vault file is damaged, or from a newer version of the app ([newer]). */
+    data class Unreadable(val newer: Boolean) : VaultState
+
+    data class Open(val contents: VaultContents, val revision: Int) : VaultState {
+        val active: List<Item> by lazy { contents.items.filter { !it.inTrash } }
+        val trash: List<Item> by lazy { contents.items.filter { it.inTrash }.sortedByDescending { it.deleted } }
+        val folders: List<String> by lazy { active.map { it.folder.trim() }.filter { it.isNotEmpty() }.distinct().sortedWith(String.CASE_INSENSITIVE_ORDER) }
+
+        fun find(id: String): Item? = contents.items.firstOrNull { it.id == id }
+    }
+}
+
+enum class UnlockResult { OK, WRONG_PASSWORD, DAMAGED, NEWER_VERSION, NOT_VAULT }
+
+class VaultLockedException : IllegalStateException("The vault is locked")
+
+/**
+ * The vault on this phone: one encrypted file ([VaultFile]) in the app's private storage, written
+ * atomically after every change, and, while unlocked, its decrypted items in memory. Locking wipes
+ * the vault key; the items are dropped with it.
+ */
+class Vault(
+    dir: File,
+    private val kdf: KdfParams = KdfParams.DEFAULT,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    /** Argon2id runs here: it keeps the CPU busy for a moment, and must never block the main thread. */
+    private val cpu: CoroutineDispatcher = Dispatchers.Default,
+) {
+    private val storeDir = dir.also { it.mkdirs() }
+    private val storeFile = File(storeDir, "vault.json")
+    private val mutex = Mutex()
+    private val state = MutableStateFlow<VaultState>(VaultState.Loading)
+    val states: StateFlow<VaultState> = state.asStateFlow()
+    val current: VaultState get() = state.value
+
+    /** Counts the vault file's writes since the app started; automatic backups follow it. */
+    private val writes = MutableStateFlow(0)
+    val saves: StateFlow<Int> = writes.asStateFlow()
+
+    private val keyLock = Any()
+
+    /** The vault key while unlocked; wiped (zeroed) on [lock]. */
+    private var key: ByteArray? = null
+
+    @Volatile
+    private var file: VaultFile? = null
+
+    val isUnlocked: Boolean get() = synchronized(keyLock) { key != null }
+
+    val vaultId: String? get() = file?.vaultId
+
+    /** Reads whether there's a vault (not its contents). Safe to call again. */
+    suspend fun load() = mutex.withLock {
+        if (state.value != VaultState.Loading) return@withLock
+        state.value = withContext(io) {
+            try {
+                if (!storeFile.exists()) throw FileNotFoundException(storeFile.path)
+                file = VaultFile.parse(storeFile.readBytes())
+                VaultState.Locked
+            } catch (e: FileNotFoundException) {
+                VaultState.None
+            } catch (e: NewerVaultException) {
+                VaultState.Unreadable(newer = true)
+            } catch (e: IOException) {
+                VaultState.Unreadable(newer = false)
+            }
+        }
+    }
+
+    /** A new, empty vault that [password] opens, replacing any on this phone. It's left unlocked. */
+    suspend fun create(password: String) = mutex.withLock {
+        val vaultId = UUID.randomUUID().toString()
+        val vaultKey = Bytes.random(Aead.KEY_BYTES)
+        val salt = Bytes.random(MasterKey.SALT_BYTES)
+        val master = withContext(cpu) { MasterKey.derive(password, salt, kdf) }
+        try {
+            val sealedKey = Aead.seal(master, vaultKey, VaultFile.keyContext(vaultId))
+            val contents = VaultContents()
+            val data = Aead.seal(vaultKey, ItemJson.write(contents).toByteArray(Charsets.UTF_8), VaultFile.dataContext(vaultId))
+            write(VaultFile(vaultId, kdf, salt, sealedKey, data))
+            setKey(vaultKey)
+            state.value = VaultState.Open(contents, 1)
+        } finally {
+            master.fill(0)
+        }
+    }
+
+    suspend fun unlock(password: String): UnlockResult = mutex.withLock {
+        val f = file ?: return@withLock UnlockResult.DAMAGED
+        val vaultKey = try {
+            openKey(f, password)
+        } catch (e: BadKeyException) {
+            return@withLock UnlockResult.WRONG_PASSWORD
+        }
+        open(f, vaultKey)
+    }
+
+    /** Unlocks with the vault key itself (from fingerprint unlock). Wrong key: that copy is stale. */
+    suspend fun unlockWithKey(vaultKey: ByteArray): UnlockResult = mutex.withLock {
+        val f = file ?: return@withLock UnlockResult.DAMAGED
+        open(f, vaultKey.copyOf()).let { if (it == UnlockResult.DAMAGED) UnlockResult.WRONG_PASSWORD else it }
+    }
+
+    fun lock() {
+        synchronized(keyLock) {
+            key?.fill(0)
+            key = null
+        }
+        if (state.value is VaultState.Open) state.value = VaultState.Locked
+    }
+
+    /** A copy of the vault key, to keep behind fingerprint unlock; null while locked. */
+    fun vaultKey(): ByteArray? = synchronized(keyLock) { key?.copyOf() }
+
+    /** Whether [password] is the master password (asked again before exports and erasing). */
+    suspend fun checkPassword(password: String): Boolean = mutex.withLock {
+        val f = file ?: return@withLock false
+        try {
+            openKey(f, password).fill(0)
+            true
+        } catch (e: BadKeyException) {
+            false
+        }
+    }
+
+    /** Seals the vault key with [new] instead of [current]; false if [current] is wrong. */
+    suspend fun changePassword(current: String, new: String): Boolean = mutex.withLock {
+        val f = file ?: return@withLock false
+        val vaultKey = try {
+            openKey(f, current)
+        } catch (e: BadKeyException) {
+            return@withLock false
+        }
+        val salt = Bytes.random(MasterKey.SALT_BYTES)
+        val master = withContext(cpu) { MasterKey.derive(new, salt, kdf) }
+        try {
+            write(f.withKey(kdf, salt, Aead.seal(master, vaultKey, VaultFile.keyContext(f.vaultId))))
+            true
+        } finally {
+            master.fill(0)
+            vaultKey.fill(0)
+        }
+    }
+
+    /** Adds [item], or saves the changes to it; a replaced password goes into the login's history. */
+    suspend fun save(item: Item) = change { contents ->
+        val now = clock()
+        val old = contents.items.firstOrNull { it.id == item.id }
+        var saved = item.normalized().copy(created = old?.created ?: now, updated = now)
+        if (old != null && old.type == ItemType.LOGIN) {
+            val baseHistory = old.login.history
+            val history = if (old.login.password.isNotEmpty() && old.login.password != saved.login.password) {
+                (listOf(OldPassword(old.login.password, now)) + baseHistory)
+                    .distinctBy { it.password }
+                    .filter { it.password != saved.login.password }
+                    .take(Login.HISTORY_SIZE)
+            } else {
+                baseHistory
+            }
+            saved = saved.copy(login = saved.login.copy(history = history))
+        }
+        contents.copy(items = if (old == null) contents.items + saved else contents.items.map { if (it.id == item.id) saved else it })
+    }
+
+    suspend fun setFavorite(id: String, favorite: Boolean) = change { contents ->
+        contents.copy(items = contents.items.map { if (it.id == id && it.favorite != favorite) it.copy(favorite = favorite, updated = clock()) else it })
+    }
+
+    suspend fun trash(ids: Set<String>) = change { contents ->
+        val now = clock()
+        contents.copy(items = contents.items.map { if (it.id in ids && !it.inTrash) it.copy(deleted = now, updated = now) else it })
+    }
+
+    suspend fun restore(ids: Set<String>) = change { contents ->
+        val now = clock()
+        contents.copy(items = contents.items.map { if (it.id in ids && it.inTrash) it.copy(deleted = 0, updated = now) else it })
+    }
+
+    suspend fun deleteForever(ids: Set<String>) = change { contents -> contents.copy(items = contents.items.filterNot { it.id in ids }) }
+
+    suspend fun emptyTrash() = change { contents -> contents.copy(items = contents.items.filterNot { it.inTrash }) }
+
+    /** Items brought in by an import. One with the id of an item here (a PassManager backup) replaces it if it's newer. */
+    suspend fun add(items: List<Item>) = change { contents ->
+        val now = clock()
+        val byId = contents.items.associateBy { it.id }.toMutableMap()
+        for (item in items) {
+            val existing = byId[item.id]
+            val incoming = item.normalized().let { if (it.created == 0L) it.copy(created = now) else it }.let { if (it.updated == 0L) it.copy(updated = now) else it }
+            if (existing == null || existing.updated < incoming.updated) byId[item.id] = incoming
+        }
+        contents.copy(items = byId.values.toList())
+    }
+
+    /** Stops (or, with [never] false, resumes) offering to save logins for [target], a website or app. */
+    suspend fun setNeverSave(target: String, never: Boolean) = change { contents ->
+        contents.copy(neverSave = if (never) contents.neverSave + target else contents.neverSave - target)
+    }
+
+    /** Deletes items that have been in the Trash longer than [days] days. */
+    suspend fun purgeTrash(days: Int = TRASH_DAYS) = change { contents ->
+        val cutoff = clock() - days * DAY
+        contents.copy(items = contents.items.filterNot { it.inTrash && it.deleted < cutoff })
+    }
+
+    /**
+     * Replaces this phone's vault (if any) with the backup in [bytes], which [password] opens; it's
+     * left unlocked. Restoring keeps the backup's vault key and id, so it's the same vault.
+     */
+    suspend fun restoreBackup(bytes: ByteArray, password: String): UnlockResult = mutex.withLock {
+        val f = try {
+            VaultFile.parse(bytes)
+        } catch (e: NewerVaultException) {
+            return@withLock UnlockResult.NEWER_VERSION
+        } catch (e: IOException) {
+            return@withLock UnlockResult.NOT_VAULT
+        }
+        val vaultKey = try {
+            openKey(f, password)
+        } catch (e: BadKeyException) {
+            return@withLock UnlockResult.WRONG_PASSWORD
+        }
+        val contents = try {
+            decrypt(f, vaultKey)
+        } catch (e: BadKeyException) {
+            vaultKey.fill(0)
+            return@withLock UnlockResult.DAMAGED
+        } catch (e: JSONException) {
+            vaultKey.fill(0)
+            return@withLock UnlockResult.DAMAGED
+        }
+        write(f)
+        setKey(vaultKey)
+        state.value = VaultState.Open(contents, 1)
+        UnlockResult.OK
+    }
+
+    /**
+     * Opens the backup [file] for an import: with this vault's own key when it's a backup of this
+     * vault, else with [password]. Null if neither opens it.
+     */
+    suspend fun openBackup(file: VaultFile, password: String?): VaultContents? {
+        val own = if (file.vaultId == this.file?.vaultId) vaultKey() else null
+        if (own != null) {
+            try {
+                return decrypt(file, own)
+            } catch (e: BadKeyException) {
+                // Its key changed since: the password decides.
+            } catch (e: JSONException) {
+                return null
+            } finally {
+                own.fill(0)
+            }
+        }
+        if (password == null) return null
+        val vaultKey = try {
+            openKey(file, password)
+        } catch (e: BadKeyException) {
+            return null
+        }
+        return try {
+            decrypt(file, vaultKey)
+        } catch (e: BadKeyException) {
+            null
+        } catch (e: JSONException) {
+            null
+        } finally {
+            vaultKey.fill(0)
+        }
+    }
+
+    /** The vault file as it's stored (encrypted), for backups and exports; null without a vault. */
+    fun fileBytes(): ByteArray? = file?.toBytes()
+
+    /** Deletes the vault from this phone. */
+    suspend fun erase() = mutex.withLock {
+        synchronized(keyLock) {
+            key?.fill(0)
+            key = null
+        }
+        withContext(io) {
+            storeFile.delete()
+            File(storeDir, "vault.json.tmp").delete()
+        }
+        file = null
+        state.value = VaultState.None
+    }
+
+    private suspend fun change(transform: (VaultContents) -> VaultContents) = mutex.withLock {
+        val open = state.value as? VaultState.Open ?: throw VaultLockedException()
+        val next = transform(open.contents)
+        if (next == open.contents) return@withLock
+        val f = file ?: throw VaultLockedException()
+        val vaultKey = synchronized(keyLock) { key?.copyOf() } ?: throw VaultLockedException()
+        try {
+            val data = Aead.seal(vaultKey, ItemJson.write(next).toByteArray(Charsets.UTF_8), VaultFile.dataContext(f.vaultId))
+            write(f.withData(data))
+        } finally {
+            vaultKey.fill(0)
+        }
+        // Locked while saving: the change is saved, but the items aren't shown any more.
+        if (isUnlocked) state.value = VaultState.Open(next, open.revision + 1)
+    }
+
+    private suspend fun open(f: VaultFile, vaultKey: ByteArray): UnlockResult {
+        val contents = try {
+            decrypt(f, vaultKey)
+        } catch (e: BadKeyException) {
+            vaultKey.fill(0)
+            return UnlockResult.DAMAGED
+        } catch (e: JSONException) {
+            vaultKey.fill(0)
+            return UnlockResult.DAMAGED
+        }
+        setKey(vaultKey)
+        state.value = VaultState.Open(contents, 1)
+        return UnlockResult.OK
+    }
+
+    private fun setKey(vaultKey: ByteArray) {
+        synchronized(keyLock) {
+            key?.fill(0)
+            key = vaultKey
+        }
+    }
+
+    /** @throws BadKeyException if [password] is wrong. */
+    private suspend fun openKey(f: VaultFile, password: String): ByteArray {
+        val master = withContext(cpu) { MasterKey.derive(password, f.salt, f.kdf) }
+        try {
+            return Aead.open(master, f.key, VaultFile.keyContext(f.vaultId))
+        } finally {
+            master.fill(0)
+        }
+    }
+
+    private fun decrypt(f: VaultFile, vaultKey: ByteArray): VaultContents {
+        val plain = Aead.open(vaultKey, f.data, VaultFile.dataContext(f.vaultId))
+        try {
+            return ItemJson.read(String(plain, Charsets.UTF_8))
+        } finally {
+            plain.fill(0)
+        }
+    }
+
+    private suspend fun write(f: VaultFile) = withContext(io) {
+        val bytes = f.toBytes()
+        storeDir.mkdirs()
+        val tmp = File(storeDir, "vault.json.tmp")
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.fd.sync()
+            }
+            try {
+                Files.move(tmp.toPath(), storeFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (e: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), storeFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (e: IOException) {
+            tmp.delete()
+            throw e
+        }
+        file = f
+        writes.value++
+    }
+
+    companion object {
+        const val TRASH_DAYS = 30
+        private const val DAY = 24 * 60 * 60 * 1000L
+    }
+}

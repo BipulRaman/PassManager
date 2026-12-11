@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only the window behind Compose (start-up and transitions); Compose draws everything else
+         with the Material 3 theme in ui/theme/Theme.kt. -->
+    <style name="Theme.PassManager.Base" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <style name="Theme.PassManager.Common" parent="Theme.PassManager.Base">
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:colorAccent">@color/brand</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="Theme.PassManager" parent="Theme.PassManager.Common" />
+</resources>

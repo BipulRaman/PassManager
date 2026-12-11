@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A soft white-to-periwinkle tile with a gentle glow behind the shield. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="54" android:startY="0" android:endX="54" android:endY="108">
+                <item android:color="#FFF7F7FF" android:offset="0" />
+                <item android:color="#FFDCE0FF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M54,12A42,42 0,1 1,54,96A42,42 0,1 1,54,12Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="54" android:centerY="54" android:gradientRadius="42">
+                <item android:color="#FFC8CFFF" android:offset="0" />
+                <item android:color="#80C8CFFF" android:offset="0.55" />
+                <item android:color="#00C8CFFF" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

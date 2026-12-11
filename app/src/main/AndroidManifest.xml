@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- The app's only dangerous permission: the camera, to scan 2FA QR codes (asked the first
+         time). There is deliberately no INTERNET permission: the vault never leaves the phone,
+         except as the encrypted backup or export file the user picks, which that file's own app
+         (Drive, OneDrive…) uploads. Fingerprint and face unlock come with androidx.biometric. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- CameraX pulls in Media3 transitively, which declares ACCESS_NETWORK_STATE; strip it so
+         the app has zero network permissions of any kind. -->
+    <uses-permission
+        android:name="android.permission.ACCESS_NETWORK_STATE"
+        tools:node="remove" />
+
+    <!-- Phones without a camera can still install the app (2FA keys can be typed, or read from a picture). -->
+    <uses-feature
+        android:name="android.hardware.camera.any"
+        android:required="false" />
+
+    <!-- Lets a login's apps show their names and open (Android 11+ package visibility). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <!-- Android's own backup: the vault file (encrypted with the master password) and the settings,
+         to the Google cloud only when that backup is end-to-end encrypted with the screen lock, and
+         in phone-to-phone transfers. Fingerprint unlock and the backup file's settings never go:
+         they're tied to this phone. -->
+    <application
+        android:name=".PassManagerApp"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.PassManager"
+        tools:targetApi="33">
+
+        <!-- configChanges: the UI is all Compose, which follows rotation, dark mode, font size and
+             locale changes by itself; the activity is never recreated, so nothing is ever saved
+             into (or restored from) its instance state. -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Autofill's screen (unlock, pick a login, save one), opened only by PassManager's own
+             autofill service: a task of its own, so closing it returns to the app being filled. -->
+        <activity
+            android:name=".autofill.AutofillActivity"
+            android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize" />
+
+        <service
+            android:name=".autofill.PassAutofillService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.autofill"
+                android:resource="@xml/autofill_service" />
+        </service>
+    </application>
+</manifest>

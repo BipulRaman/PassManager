@@ -1,0 +1,458 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PassManager</string>
+
+    <!-- Common -->
+    <string name="ok">OK</string>
+    <string name="cancel">Cancel</string>
+    <string name="close">Close</string>
+    <string name="back">Back</string>
+    <string name="next">Next</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="remove">Remove</string>
+    <string name="restore">Restore</string>
+    <string name="keep">Keep</string>
+    <string name="open">Open</string>
+    <string name="copy">Copy</string>
+    <string name="edit">Edit</string>
+    <string name="undo">Undo</string>
+    <string name="discard">Discard</string>
+    <string name="not_now">Not now</string>
+    <string name="turn_off">Turn off</string>
+    <string name="use_anyway">Use it anyway</string>
+    <string name="copied">%1$s copied</string>
+    <string name="cd_back">Back</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_more">More options</string>
+    <string name="cd_copy">Copy %1$s</string>
+    <string name="cd_show">Show</string>
+    <string name="cd_hide">Hide</string>
+    <string name="cd_clear_search">Clear search</string>
+    <string name="file_unreadable">That file couldn\'t be read.</string>
+    <string name="untitled">Untitled</string>
+    <string name="cannot_open">Nothing on this phone can open that.</string>
+    <string name="version">Version %1$s</string>
+
+    <!-- Welcome and setup -->
+    <string name="welcome_title">Welcome to PassManager</string>
+    <string name="welcome_text">Your passwords, 2FA codes, cards and notes, in a vault on this phone that only your master password opens.</string>
+    <string name="welcome_point_encrypted">Encrypted with Argon2id and AES-256, on this phone</string>
+    <string name="welcome_point_autofill">Fills in passwords in apps and browsers</string>
+    <string name="welcome_point_offline">No account, no cloud, no internet access at all</string>
+    <string name="create_vault">Create a new vault</string>
+    <string name="restore_backup">Restore from a backup</string>
+    <string name="create_title">Choose your master password</string>
+    <string name="create_text">It opens your vault. Make it long and only yours: a few random words work well.</string>
+    <string name="create_warning">Nobody can recover your vault if you forget your master password, not even with the backup. Write it down and keep it somewhere safe.</string>
+    <string name="create_too_short">At least %1$d characters</string>
+    <string name="creating_vault">Creating your vault…</string>
+    <string name="master_password">Master password</string>
+    <string name="confirm_password">Type it again</string>
+    <string name="passwords_differ">The two don\'t match</string>
+    <string name="weak_master_title">Easy to guess</string>
+    <string name="weak_master_text">Someone who gets hold of your vault file could guess this password. A longer one, or a few random words, keeps it safe. Use it anyway?</string>
+    <string name="restore_not_backup">That isn\'t a PassManager backup. Pick the backup file PassManager made (passmanager-backup.json, or an encrypted export).</string>
+    <string name="restore_password_text">Enter the master password this backup was made with.</string>
+    <string name="restore_keep_backing_up">Keep backing up to this file</string>
+
+    <!-- Lock -->
+    <string name="locked_title">PassManager is locked</string>
+    <string name="locked_text">Enter your master password to unlock your vault.</string>
+    <string name="locked_reminder">It\'s been a while: enter your master password this time, so you don\'t forget it.</string>
+    <string name="unlock">Unlock</string>
+    <string name="unlock_biometric">Use fingerprint or face</string>
+    <string name="use_master_password">Use master password</string>
+    <string name="wrong_password">Wrong master password</string>
+    <string name="vault_damaged">The vault couldn\'t be opened: it\'s damaged.</string>
+    <string name="biometric_prompt_title">Unlock PassManager</string>
+    <string name="biometric_prompt_subtitle">Confirm it\'s you</string>
+    <string name="biometric_invalidated">Fingerprint unlock was turned off because this phone\'s fingerprints, face or screen lock changed. Unlock with your master password, then turn it on again in Settings.</string>
+    <string name="unreadable_title">Your vault can\'t be read</string>
+    <string name="unreadable_text">The vault file on this phone is damaged. Restore it from a backup, or delete it and start over.</string>
+    <string name="unreadable_newer_title">Update PassManager</string>
+    <string name="unreadable_newer_text">This vault was saved by a newer version of PassManager. Install the latest version to open it.</string>
+    <string name="start_over">Delete it and start over</string>
+    <string name="start_over_title">Delete the vault?</string>
+    <string name="start_over_text">Everything in the vault on this phone will be deleted. Backups aren\'t touched.</string>
+
+    <!-- Tabs -->
+    <string name="tab_vault">Vault</string>
+    <string name="tab_generator">Generator</string>
+    <string name="tab_health">Health</string>
+    <string name="tab_settings">Settings</string>
+
+    <!-- Vault list -->
+    <string name="search_hint">Search vault</string>
+    <string name="lock_now">Lock now</string>
+    <string name="favorites">Favourites</string>
+    <string name="filter_all">All</string>
+    <string name="filter_logins">Logins</string>
+    <string name="filter_notes">Notes</string>
+    <string name="filter_cards">Cards</string>
+    <string name="filter_identities">Identities</string>
+    <string name="folder">Folder</string>
+    <string name="all_folders">All folders</string>
+    <string name="no_folder">No folder</string>
+    <string name="choose_folder">Choose a folder</string>
+    <string name="no_results">Nothing matches</string>
+    <string name="new_item">New</string>
+    <string name="vault_empty_title">Your vault is empty</string>
+    <string name="vault_empty_text">Add your first login, or bring your passwords over from Google, Chrome, Bitwarden, 1Password, KeePass, LastPass and others.</string>
+    <string name="import_passwords">Import passwords</string>
+    <string name="get_started">Get started</string>
+    <string name="step_autofill">Fill in passwords in apps and browsers</string>
+    <string name="step_biometric">Unlock with fingerprint or face</string>
+    <string name="step_backup">Back up automatically</string>
+    <string name="step_import">Import your passwords</string>
+
+    <!-- Item types -->
+    <string name="type_login">Login</string>
+    <string name="type_note">Secure note</string>
+    <string name="type_card">Card</string>
+    <string name="type_identity">Identity</string>
+    <string name="type_login_hint">A username and password for a website or app</string>
+    <string name="type_note_hint">Text only you can read</string>
+    <string name="type_card_hint">A credit or debit card</string>
+    <string name="type_identity_hint">Name, address and ID numbers</string>
+    <string name="new_type">New %1$s</string>
+    <string name="edit_type">Edit %1$s</string>
+
+    <!-- Fields -->
+    <string name="name">Name</string>
+    <string name="username">Username</string>
+    <string name="password">Password</string>
+    <string name="passphrase">Passphrase</string>
+    <string name="notes">Notes</string>
+    <string name="website">Website</string>
+    <string name="websites">Websites and apps</string>
+    <string name="app">App</string>
+    <string name="add_website">Add a website</string>
+    <string name="field">Field</string>
+    <string name="custom_fields">More fields</string>
+    <string name="add_field">Add a field</string>
+    <string name="field_name">Field name</string>
+    <string name="field_value">Value</string>
+    <string name="field_hidden">Hidden, like a password</string>
+    <string name="card_holder">Name on card</string>
+    <string name="card_number">Card number</string>
+    <string name="card_brand">Network</string>
+    <string name="card_expiry">Expires</string>
+    <string name="card_month">Month (MM)</string>
+    <string name="card_year">Year (YYYY)</string>
+    <string name="card_code">Security code</string>
+    <string name="card_pin">PIN</string>
+    <string name="identity_name">Name</string>
+    <string name="identity_title">Title</string>
+    <string name="identity_first">First name</string>
+    <string name="identity_middle">Middle name</string>
+    <string name="identity_last">Last name</string>
+    <string name="identity_email">Email</string>
+    <string name="identity_phone">Phone</string>
+    <string name="identity_company">Company</string>
+    <string name="identity_address">Address</string>
+    <string name="identity_address1">Address line 1</string>
+    <string name="identity_address2">Address line 2</string>
+    <string name="identity_city">City</string>
+    <string name="identity_state">State or region</string>
+    <string name="identity_postal">Postal code</string>
+    <string name="identity_country">Country</string>
+    <string name="identity_passport">Passport number</string>
+    <string name="identity_license">Driving licence number</string>
+    <string name="identity_national_id">National ID number</string>
+
+    <!-- Item page -->
+    <string name="favorite">Add to favourites</string>
+    <string name="unfavorite">Remove from favourites</string>
+    <string name="duplicate">Duplicate</string>
+    <string name="copy_suffix">(copy)</string>
+    <string name="move_to_trash">Move to Trash</string>
+    <string name="moved_to_trash">Moved to Trash</string>
+    <string name="in_trash_text">This item is in the Trash.</string>
+    <string name="delete_forever">Delete for good</string>
+    <string name="delete_forever_title">Delete for good?</string>
+    <string name="delete_forever_text">“%1$s” will be deleted for good. This can\'t be undone.</string>
+    <string name="password_history">Password history (%1$d)</string>
+    <string name="replaced_on">Replaced %1$s</string>
+    <string name="created_on">Created %1$s</string>
+    <string name="updated_on">Updated %1$s</string>
+
+    <!-- Editor -->
+    <string name="discard_title">Discard changes?</string>
+    <string name="discard_text">What you changed here won\'t be saved.</string>
+    <string name="generate_password">Generate a password</string>
+    <string name="totp_code">One-time code</string>
+    <string name="totp_secret">2FA setup key</string>
+    <string name="totp_add">Add a 2FA code</string>
+    <string name="totp_add_text">When a website shows a QR code to set up an authenticator app, PassManager can be that app.</string>
+    <string name="totp_change">Change the 2FA code</string>
+    <string name="totp_remove">Remove the 2FA code</string>
+    <string name="totp_scan">Scan the QR code</string>
+    <string name="totp_image">Choose a picture of it</string>
+    <string name="totp_key">Enter the setup key</string>
+    <string name="totp_key_text">Type the key the website shows under its QR code (letters A–Z and digits 2–7), or paste an otpauth:// link.</string>
+    <string name="totp_invalid">That isn\'t a 2FA setup code</string>
+    <string name="qr_not_found">No QR code found in that picture</string>
+    <string name="scan_hint">Point the camera at the QR code</string>
+    <string name="camera_needed">PassManager needs the camera to scan QR codes. Nothing it sees is kept or sent anywhere.</string>
+    <string name="allow_camera">Allow the camera</string>
+    <string name="torch">Torch</string>
+
+    <!-- Generator -->
+    <string name="regenerate">New one</string>
+    <string name="use_password">Use this password</string>
+    <string name="use_passphrase">Use this passphrase</string>
+    <string name="entropy_bits">About %1$d bits of randomness</string>
+    <string name="gen_length">Length</string>
+    <string name="gen_upper">Capital letters (A–Z)</string>
+    <string name="gen_lower">Small letters (a–z)</string>
+    <string name="gen_digits">Digits (0–9)</string>
+    <string name="gen_symbols">Symbols (!@#$%^&amp;*-_=+?)</string>
+    <string name="gen_ambiguous">Avoid look-alikes (I, l, 1, O, 0, o)</string>
+    <string name="gen_words">Words</string>
+    <string name="gen_separator">Between words</string>
+    <string name="gen_space">Space</string>
+    <string name="gen_none">Nothing</string>
+    <string name="gen_capitalize">Capitalise each word</string>
+    <string name="gen_number">Add a digit</string>
+    <string name="gen_password_note">Passwords come from Android\'s secure random number generator and are never stored unless you save them.</string>
+    <string name="gen_passphrase_note">Words are picked at random from the EFF\'s list of 7,776 easy-to-type words: easy to remember, and five or more are as strong as a long random password.</string>
+
+    <!-- Strength -->
+    <string name="strength_very_weak">Very weak</string>
+    <string name="strength_weak">Weak</string>
+    <string name="strength_fair">Fair</string>
+    <string name="strength_strong">Strong</string>
+    <string name="strength_very_strong">Very strong</string>
+    <string name="strength_common">Very weak: one of the most common passwords</string>
+
+    <!-- Health -->
+    <string name="health_empty_title">Nothing to check yet</string>
+    <string name="health_empty_text">Once your vault has logins, this shows the passwords that are weak, reused or sent to websites without encryption.</string>
+    <string name="health_good_title">All good</string>
+    <string name="health_good_text">No weak or reused passwords, and every website uses HTTPS.</string>
+    <string name="health_score_great">Looking good</string>
+    <string name="health_score_ok">Room to improve</string>
+    <string name="health_score_poor">Needs attention</string>
+    <string name="health_weak_text">Easy to guess: change them to generated ones.</string>
+    <string name="health_reused_text">If one website leaks it, every account using it is open. Give each one its own.</string>
+    <string name="health_unsecured_text">These websites use http://, so the password crosses the network unencrypted. Use https:// if they have it.</string>
+
+    <!-- Settings -->
+    <string name="settings_security">Security</string>
+    <string name="settings_autofill">Autofill</string>
+    <string name="settings_backup">Backup and transfer</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_about">About</string>
+    <string name="setting_biometric">Unlock with fingerprint or face</string>
+    <string name="setting_biometric_text">Your master password is still asked for every 14 days</string>
+    <string name="setting_biometric_none">Set up a fingerprint or face unlock in the phone\'s settings first</string>
+    <string name="setting_biometric_unavailable">This phone has no strong biometric unlock</string>
+    <string name="biometric_enable_title">Turn on fingerprint unlock</string>
+    <string name="biometric_enable_subtitle">Confirm it\'s you</string>
+    <string name="biometric_enabled">Fingerprint unlock is on</string>
+    <string name="biometric_enable_failed">Fingerprint unlock couldn\'t be turned on</string>
+    <string name="setting_auto_lock">Lock automatically</string>
+    <string name="lock_immediately">As soon as you leave the app</string>
+    <string name="lock_1_minute">After 1 minute</string>
+    <string name="lock_5_minutes">After 5 minutes</string>
+    <string name="lock_15_minutes">After 15 minutes</string>
+    <string name="lock_1_hour">After 1 hour</string>
+    <string name="lock_never">Only when the app closes</string>
+    <string name="setting_clipboard">Clear copied passwords</string>
+    <string name="clipboard_never">Never</string>
+    <string name="clipboard_30_seconds">After 30 seconds</string>
+    <string name="clipboard_1_minute">After 1 minute</string>
+    <string name="clipboard_2_minutes">After 2 minutes</string>
+    <string name="clipboard_5_minutes">After 5 minutes</string>
+    <string name="setting_screenshots">Allow screenshots</string>
+    <string name="setting_screenshots_text">Off: screenshots, screen recording and the Recents preview show nothing of PassManager</string>
+    <string name="change_password">Change master password</string>
+    <string name="change_password_text">Choose a new password for your vault</string>
+    <string name="change_password_intro">Your vault stays as it is; from now on it opens with the new password.</string>
+    <string name="change_password_backup_note">Backups made before still open with the old password. The automatic backup is updated right away.</string>
+    <string name="current_password">Current master password</string>
+    <string name="new_password">New master password</string>
+    <string name="password_changed">Master password changed</string>
+    <string name="setting_autofill">Autofill service</string>
+    <string name="setting_autofill_on">On: PassManager fills in passwords in apps and browsers</string>
+    <string name="setting_autofill_off">Off: tap to choose PassManager as the phone\'s autofill service</string>
+    <string name="setting_autofill_unsupported">This phone doesn\'t support autofill</string>
+    <string name="autofill_unsupported">This phone doesn\'t let apps open its autofill settings. Look for “Autofill service” in Settings → Passwords.</string>
+    <string name="setting_offer_save">Offer to save new logins</string>
+    <string name="setting_offer_save_text">After you sign in somewhere new</string>
+    <string name="setting_autofill_chrome">In Chrome, also turn on Settings → Autofill services → Autofill using another service.</string>
+    <string name="import_text">From Google, Chrome, Bitwarden, 1Password, KeePass, LastPass, Firefox…</string>
+    <string name="export_text">An encrypted backup, or a CSV file</string>
+    <string name="trash">Trash</string>
+    <string name="setting_theme">Theme</string>
+    <string name="theme_system">Like the phone</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="setting_dynamic">Colours from your wallpaper</string>
+    <string name="setting_dynamic_text">Material You</string>
+    <string name="about_title">About PassManager</string>
+    <string name="delete_vault">Delete vault</string>
+    <string name="delete_vault_text">Deletes everything from this phone</string>
+    <string name="delete_vault_password">Enter your master password to delete the vault from this phone.</string>
+    <string name="delete_vault_confirm">Every login, note, card and identity on this phone will be deleted, and automatic backup turned off. Backup files you already have aren\'t touched.</string>
+
+    <!-- Trash -->
+    <string name="empty_trash">Empty Trash</string>
+    <string name="empty_trash_text">Everything in the Trash will be deleted for good.</string>
+    <string name="trash_empty_title">The Trash is empty</string>
+    <string name="trash_empty_text">Deleted items stay here for %1$d days, in case you need them back.</string>
+    <string name="trash_text">Items are deleted for good after %1$d days in the Trash.</string>
+
+    <!-- Backup -->
+    <string name="backup_title">Automatic backup</string>
+    <string name="backup_text">A few seconds after every change, PassManager copies your encrypted vault into a file you choose: in Google Drive, OneDrive or on this phone. It opens only with your master password, on this phone or a new one.</string>
+    <string name="backup_off">Automatic backup is off</string>
+    <string name="backup_off_text">Without a backup, losing or resetting this phone loses your vault.</string>
+    <string name="backup_choose">Choose where to back up</string>
+    <string name="backup_existing">Use an existing backup file</string>
+    <string name="backup_change">Use another file</string>
+    <string name="backup_now">Back up now</string>
+    <string name="backup_turn_off">Turn off automatic backup</string>
+    <string name="backup_turn_off_text">The backup file stays where it is, but won\'t be updated any more.</string>
+    <string name="backup_in_app">In %1$s</string>
+    <string name="backup_on_phone">On this phone</string>
+    <string name="backup_last">Last backed up %1$s</string>
+    <string name="backup_waiting">Not backed up yet</string>
+    <string name="backup_saved">Backed up</string>
+    <string name="backup_failed">The backup couldn\'t be saved</string>
+    <string name="backup_problem_short">The last backup failed</string>
+    <string name="backup_problem_unreachable">The last backup couldn\'t be saved: the file\'s app may be offline, or the file was moved or deleted. It\'s tried again after every change.</string>
+    <string name="backup_problem_not_backup">That file holds something else, so it isn\'t overwritten. Choose another file.</string>
+    <string name="backup_problem_other_vault">That file is another vault\'s backup, so it isn\'t overwritten. Choose another file.</string>
+    <string name="backup_cannot_write">PassManager can\'t keep writing to that file. Choose another place.</string>
+    <string name="backup_tip">Pick a folder in Google Drive or OneDrive, so the backup is off the phone too. Their apps upload it; PassManager itself never goes online.</string>
+
+    <!-- Import and export -->
+    <string name="import_title">Import</string>
+    <string name="import_reading">Reading the file…</string>
+    <string name="import_from">From %1$s:</string>
+    <string name="import_nothing">The file has no items.</string>
+    <string name="import_all">Import all</string>
+    <string name="import_unknown">PassManager doesn\'t recognise this file. Export a CSV file (or Bitwarden\'s unencrypted JSON) from your password manager, and pick that.</string>
+    <string name="import_too_big">That file is too big to be a password export.</string>
+    <string name="import_bitwarden_encrypted">This Bitwarden export is encrypted. Export again in Bitwarden with the format “.json” or “.csv” (not “encrypted”), then pick that file.</string>
+    <string name="import_backup_password">Enter the master password of the vault this backup came from.</string>
+    <string name="import_delete_title">Delete the imported file?</string>
+    <string name="import_delete_text">It holds your passwords unencrypted. Now that they\'re in PassManager, it\'s safest to delete it.</string>
+    <string name="import_deleted">File deleted</string>
+    <string name="import_delete_failed">The file couldn\'t be deleted: delete it in its app</string>
+    <string name="export">Export</string>
+    <string name="export_title">Export</string>
+    <string name="export_encrypted">Encrypted backup</string>
+    <string name="export_encrypted_text">Everything, encrypted: it opens only with your master password, in PassManager.</string>
+    <string name="export_csv">CSV file (not encrypted)</string>
+    <string name="export_csv_text">Logins only, readable by anyone who gets the file. Most password managers can import it.</string>
+    <string name="export_confirm_encrypted">Enter your master password to export your vault.</string>
+    <string name="export_confirm_csv">The CSV file isn\'t encrypted: anyone who opens it can read your passwords. Enter your master password to export it.</string>
+    <string name="export_failed">The file couldn\'t be saved</string>
+    <string name="source_passmanager">a PassManager backup</string>
+    <string name="source_bitwarden">Bitwarden</string>
+    <string name="source_chrome">Google Password Manager or Chrome</string>
+    <string name="source_firefox">Firefox</string>
+    <string name="source_apple">Apple Passwords</string>
+    <string name="source_1password">1Password</string>
+    <string name="source_lastpass">LastPass</string>
+    <string name="source_keepass">KeePass</string>
+    <string name="source_keepassxc">KeePassXC</string>
+    <string name="source_dashlane">Dashlane</string>
+    <string name="source_proton">Proton Pass</string>
+    <string name="source_csv">a CSV file</string>
+
+    <!-- Autofill -->
+    <string name="autofill_unlock">Unlock PassManager</string>
+    <string name="autofill_unlock_subtitle">To fill in a login</string>
+    <string name="autofill_search">Search PassManager</string>
+    <string name="autofill_search_subtitle">Choose another login</string>
+    <string name="autofill_no_username">No username</string>
+    <string name="autofill_pick_title">Choose a login</string>
+    <string name="autofill_suggested">For this site or app</string>
+    <string name="autofill_all_logins">All logins</string>
+    <string name="autofill_no_logins">Your vault has no logins yet.</string>
+    <string name="autofill_remember_app">Remember it for %1$s</string>
+    <string name="autofill_nothing_to_fill">That login has nothing to fill in here</string>
+    <string name="autofill_save_title">Save this login?</string>
+    <string name="autofill_save_text">Save it in PassManager for %1$s.</string>
+    <string name="autofill_update_title">Update the password?</string>
+    <string name="autofill_update_text">PassManager has a different password for “%1$s”.</string>
+    <string name="autofill_update">Update password</string>
+    <string name="autofill_save_new">Save as a new login</string>
+    <string name="autofill_never">Never for %1$s</string>
+    <string name="autofill_saved">Saved in PassManager</string>
+    <string name="autofill_already_saved">Already in PassManager</string>
+    <string name="autofill_no_vault">Open PassManager and create your vault first.</string>
+
+    <!-- About -->
+    <string name="about_text">A password manager that keeps everything on your phone. No account, no servers and no internet access: your vault leaves the phone only as the encrypted backup or export files you make.</string>
+    <string name="about_security">How your vault is protected</string>
+    <string name="about_security_text">Your master password is turned into a 256-bit key with Argon2id (64 MiB of memory, 3 passes), which makes guessing it slow even on powerful hardware. That key opens the vault\'s own random key, which encrypts everything with AES-256-GCM. Fingerprint unlock keeps a copy of the vault key sealed by a key in the Android Keystore that only works right after a biometric check. The master password is never stored anywhere, and nobody, not even PassManager, can recover it.</string>
+    <string name="about_licences">Licences</string>
+    <string name="about_licences_text">PassManager is free software under the MIT licence.\n\nIt includes: the EFF\'s long word list for passphrases (Electronic Frontier Foundation, CC BY 3.0 US); the Public Suffix List (Mozilla Public License 2.0); the 10,000 most common passwords from SecLists (Daniel Miessler, MIT licence); ZXing, AndroidX, CameraX and Jetpack Compose (Apache License 2.0); and Material Symbols icons (Apache License 2.0).</string>
+
+    <!-- Plurals -->
+    <plurals name="count_logins">
+        <item quantity="one">%d login</item>
+        <item quantity="other">%d logins</item>
+    </plurals>
+    <plurals name="count_notes">
+        <item quantity="one">%d secure note</item>
+        <item quantity="other">%d secure notes</item>
+    </plurals>
+    <plurals name="count_cards">
+        <item quantity="one">%d card</item>
+        <item quantity="other">%d cards</item>
+    </plurals>
+    <plurals name="count_identities">
+        <item quantity="one">%d identity</item>
+        <item quantity="other">%d identities</item>
+    </plurals>
+    <plurals name="import_duplicates">
+        <item quantity="one">%d of them is already in your vault.</item>
+        <item quantity="other">%d of them are already in your vault.</item>
+    </plurals>
+    <plurals name="import_new">
+        <item quantity="one">Import %d new item</item>
+        <item quantity="other">Import %d new items</item>
+    </plurals>
+    <plurals name="imported">
+        <item quantity="one">Imported %d item</item>
+        <item quantity="other">Imported %d items</item>
+    </plurals>
+    <plurals name="exported">
+        <item quantity="one">Exported %d item</item>
+        <item quantity="other">Exported %d items</item>
+    </plurals>
+    <plurals name="trash_count">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
+    <plurals name="health_checked">
+        <item quantity="one">%d login checked</item>
+        <item quantity="other">%d logins checked</item>
+    </plurals>
+    <plurals name="health_at_risk">
+        <item quantity="one">%d of them needs attention</item>
+        <item quantity="other">%d of them need attention</item>
+    </plurals>
+    <plurals name="health_weak">
+        <item quantity="one">%d weak password</item>
+        <item quantity="other">%d weak passwords</item>
+    </plurals>
+    <plurals name="health_reused">
+        <item quantity="one">%d reused password</item>
+        <item quantity="other">%d logins share passwords</item>
+    </plurals>
+    <plurals name="health_shared_by">
+        <item quantity="one">Used by %d login</item>
+        <item quantity="other">Used by %d logins</item>
+    </plurals>
+    <plurals name="health_unsecured">
+        <item quantity="one">%d website without HTTPS</item>
+        <item quantity="other">%d websites without HTTPS</item>
+    </plurals>
+</resources>
