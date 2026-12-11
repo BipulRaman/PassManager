@@ -59,6 +59,8 @@ class Vault(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     /** Argon2id runs here: it keeps the CPU busy for a moment, and must never block the main thread. */
     private val cpu: CoroutineDispatcher = Dispatchers.Default,
+    /** This phone's name, saved with each change so a synced phone can say where a change came from. */
+    private val device: String = "",
 ) {
     private val storeDir = dir.also { it.mkdirs() }
     private val storeFile = File(storeDir, "vault.json")
@@ -343,25 +345,157 @@ class Vault(
         state.value = VaultState.None
     }
 
-    private suspend fun change(transform: (VaultContents) -> VaultContents) = mutex.withLock {
+    private suspend fun change(transform: (VaultContents) -> VaultContents) = update(null, transform)
+
+    /** Saves [transform]'s result; with [keyFrom], also takes that file's sealed vault key (a new master password). */
+    private suspend fun update(keyFrom: VaultFile?, transform: (VaultContents) -> VaultContents) = mutex.withLock {
         val open = state.value as? VaultState.Open ?: throw VaultLockedException()
         // Passwords, 2FA codes and passkeys are always kept as separate entries, whatever the change.
-        val next = transform(open.contents).let { c ->
+        val shaped = transform(open.contents).let { c ->
             val items = c.items.flatMap(Item::separated)
             val ids = items.mapTo(HashSet()) { it.id }
             c.copy(items = items, totpOrder = c.totpOrder.filter { it in ids }.distinct())
         }
-        if (next == open.contents) return@withLock
+        if (shaped == open.contents && keyFrom == null) return@withLock
+        val next = shaped.copy(generation = maxOf(shaped.generation, open.contents.generation) + 1, writer = device, written = clock())
         val f = file ?: throw VaultLockedException()
         val vaultKey = synchronized(keyLock) { key?.copyOf() } ?: throw VaultLockedException()
         try {
             val data = Aead.seal(vaultKey, ItemJson.write(next).toByteArray(Charsets.UTF_8), VaultFile.dataContext(f.vaultId))
-            write(f.withData(data))
+            val target = if (keyFrom != null && keyFrom.vaultId == f.vaultId) f.withKey(keyFrom.kdf, keyFrom.salt, keyFrom.key) else f
+            write(target.withData(data))
         } finally {
             vaultKey.fill(0)
         }
         // Locked while saving: the change is saved, but the items aren't shown any more.
         if (isUnlocked) state.value = VaultState.Open(next, open.revision + 1)
+    }
+
+    /** What a backup file is, to this unlocked vault. */
+    sealed interface FileCheck {
+        /** Not a PassManager vault at all (or damaged beyond reading). */
+        data object NotVault : FileCheck
+
+        /** Written by a newer version of the app. */
+        data object Newer : FileCheck
+
+        /** Another vault's file. */
+        data object OtherVault : FileCheck
+
+        /** This vault's file, but it doesn't open with its key: damaged, or tampered with. */
+        data object Damaged : FileCheck
+
+        class Opened(val file: VaultFile, val contents: VaultContents) : FileCheck
+    }
+
+    /** Opens [bytes] (a backup of this vault) with this vault's own key. */
+    fun inspect(bytes: ByteArray): FileCheck {
+        val f = try {
+            VaultFile.parse(bytes)
+        } catch (e: NewerVaultException) {
+            return FileCheck.Newer
+        } catch (e: IOException) {
+            return FileCheck.NotVault
+        }
+        if (f.vaultId != file?.vaultId) return FileCheck.OtherVault
+        val own = vaultKey() ?: throw VaultLockedException()
+        return try {
+            FileCheck.Opened(f, decrypt(f, own))
+        } catch (e: BadKeyException) {
+            FileCheck.Damaged
+        } catch (e: JSONException) {
+            FileCheck.Damaged
+        } finally {
+            own.fill(0)
+        }
+    }
+
+    /** This phone's vault as it is now (unlocked), null while locked. */
+    val contents: VaultContents? get() = (state.value as? VaultState.Open)?.contents
+
+    /**
+     * Applies a sync the user agreed to: [transform] gets this phone's vault as it is right now (so a
+     * change saved meanwhile isn't lost). With [keyFrom] (a backup file of this vault whose master
+     * password changed on another phone, already checked with [keyMatches]), takes its key too.
+     */
+    suspend fun applySync(keyFrom: VaultFile? = null, transform: (VaultContents) -> VaultContents) = update(keyFrom, transform)
+
+    /** Counts saves from at least [generation] on, so other phones don't take this vault for an old copy. */
+    suspend fun raiseGeneration(generation: Long) = update(null) { it.copy(generation = maxOf(it.generation, generation)) }
+
+    /**
+     * Takes [bytes] (this vault's backup, saved by another phone) as this phone's vault file when it holds
+     * exactly what this phone holds (entries, lists and master password alike), so phones in step stop
+     * rewriting the shared file. False, changing nothing, otherwise.
+     */
+    suspend fun adoptIfSame(bytes: ByteArray): Boolean = mutex.withLock {
+        val open = state.value as? VaultState.Open ?: return@withLock false
+        val mine = file ?: return@withLock false
+        val theirs = try {
+            VaultFile.parse(bytes)
+        } catch (e: IOException) {
+            return@withLock false
+        }
+        if (theirs.vaultId != mine.vaultId || !theirs.sameKeyAs(mine)) return@withLock false
+        val own = synchronized(keyLock) { key?.copyOf() } ?: return@withLock false
+        val contents = try {
+            decrypt(theirs, own)
+        } catch (e: BadKeyException) {
+            return@withLock false
+        } catch (e: JSONException) {
+            return@withLock false
+        } finally {
+            own.fill(0)
+        }
+        if (!VaultSync.sameContents(open.contents, contents)) return@withLock false
+        write(theirs)
+        if (isUnlocked) state.value = VaultState.Open(contents, open.revision + 1)
+        true
+    }
+
+    /** Whether [password] opens [other] (this vault's file elsewhere) to this very vault key. */
+    suspend fun keyMatches(other: VaultFile, password: String): Boolean {
+        if (other.vaultId != file?.vaultId) return false
+        val own = vaultKey() ?: return false
+        return try {
+            val theirs = openKey(other, password)
+            try {
+                theirs.contentEquals(own)
+            } finally {
+                theirs.fill(0)
+            }
+        } catch (e: BadKeyException) {
+            false
+        } finally {
+            own.fill(0)
+        }
+    }
+
+    /**
+     * Puts back [bytes], this vault's file as it was (before a sync), master password included. False if
+     * it's another vault's, or doesn't open with this vault's key.
+     */
+    suspend fun restoreSnapshot(bytes: ByteArray): Boolean = mutex.withLock {
+        val open = state.value as? VaultState.Open ?: return@withLock false
+        val f = try {
+            VaultFile.parse(bytes)
+        } catch (e: IOException) {
+            return@withLock false
+        }
+        if (f.vaultId != file?.vaultId) return@withLock false
+        val own = synchronized(keyLock) { key?.copyOf() } ?: return@withLock false
+        val contents = try {
+            decrypt(f, own)
+        } catch (e: BadKeyException) {
+            return@withLock false
+        } catch (e: JSONException) {
+            return@withLock false
+        } finally {
+            own.fill(0)
+        }
+        write(f)
+        state.value = VaultState.Open(contents, open.revision + 1)
+        true
     }
 
     private suspend fun open(f: VaultFile, vaultKey: ByteArray): UnlockResult {

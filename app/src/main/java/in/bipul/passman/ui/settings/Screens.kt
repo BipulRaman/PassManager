@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import `in`.bipul.passman.BuildConfig
 import `in`.bipul.passman.R
 import `in`.bipul.passman.backup.BackupProblem
+import `in`.bipul.passman.formats.ImportSource
 import `in`.bipul.passman.generator.StrengthMeter
 import `in`.bipul.passman.ui.LocalAppState
 import `in`.bipul.passman.ui.Screen
@@ -70,7 +72,10 @@ import `in`.bipul.passman.ui.components.Tile
 import `in`.bipul.passman.ui.components.kindName
 import `in`.bipul.passman.ui.lock.MIN_MASTER_PASSWORD
 import `in`.bipul.passman.ui.theme.Depth
+import `in`.bipul.passman.ui.transfer.TransferDialogs
+import `in`.bipul.passman.ui.transfer.rememberTransfer
 import `in`.bipul.passman.vault.Item
+import `in`.bipul.passman.vault.UnlockResult
 import `in`.bipul.passman.vault.Vault
 import `in`.bipul.passman.vault.VaultFile
 import `in`.bipul.passman.vault.VaultState
@@ -84,10 +89,17 @@ fun BackupScreen() {
     val backup by app.app.backup.states.collectAsState()
     var busy by remember { mutableStateOf(false) }
     var askOff by remember { mutableStateOf(false) }
+    var askUndo by remember { mutableStateOf(false) }
+    var undoPassword by remember { mutableStateOf("") }
+    var undoWrong by remember { mutableStateOf(false) }
+    val transfer = rememberTransfer { (app.vault.current as? VaultState.Open)?.contents?.items.orEmpty() }
     val scope = rememberCoroutineScope()
     val cannotWrite = stringResource(R.string.backup_cannot_write)
     val savedNow = stringResource(R.string.backup_saved)
     val failed = stringResource(R.string.backup_failed)
+    val undone = stringResource(R.string.sync_undone)
+    val undoExpired = stringResource(R.string.sync_undo_expired)
+    val cannotOpenCopy = stringResource(R.string.sync_replaced_unreadable)
     val turnOn: (android.net.Uri?) -> Unit = { uri ->
         if (uri != null && !app.app.backup.turnOn(uri)) app.say(cannotWrite)
     }
@@ -139,12 +151,20 @@ fun BackupScreen() {
                                     when (problem) {
                                         BackupProblem.UNREACHABLE -> R.string.backup_problem_unreachable
                                         BackupProblem.NOT_A_BACKUP -> R.string.backup_problem_not_backup
-                                        BackupProblem.OTHER_VAULT -> R.string.backup_problem_other_vault
+                                        BackupProblem.OTHER_VAULT -> R.string.alert_other_text
+                                        BackupProblem.CHANGED -> R.string.backup_problem_changed
+                                        BackupProblem.DAMAGED -> R.string.alert_damaged_text
+                                        BackupProblem.NEWER_APP -> R.string.alert_newer_text
                                     },
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.error,
                             )
+                            if (problem != BackupProblem.UNREACHABLE) {
+                                FilledTonalButton(onClick = { app.nav.push(Screen.SyncReview) }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(stringResource(R.string.sync_review))
+                                }
+                            }
                         } else if (backup.lastSaved > 0) {
                             Text(stringResource(R.string.backup_last, format.format(Date(backup.lastSaved))), style = MaterialTheme.typography.bodyMedium, color = Depth.Success)
                         } else {
@@ -169,8 +189,82 @@ fun BackupScreen() {
                     }
                 }
             }
+            if (backup.undoAt > 0) {
+                SafetyCard(
+                    icon = R.drawable.ic_undo,
+                    title = stringResource(R.string.sync_undo_title),
+                    text = stringResource(R.string.sync_undo_text, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(backup.undoAt))),
+                    action = stringResource(R.string.sync_undo),
+                ) {
+                    undoPassword = ""
+                    undoWrong = false
+                    askUndo = true
+                }
+            }
+            if (backup.replacedAt > 0) {
+                SafetyCard(
+                    icon = R.drawable.ic_backup,
+                    title = stringResource(R.string.sync_replaced_title),
+                    text = stringResource(R.string.sync_replaced_text, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(backup.replacedAt))),
+                    action = stringResource(R.string.sync_replaced_import),
+                    secondary = stringResource(R.string.sync_replaced_delete),
+                    onSecondary = { app.app.backup.discardReplaced() },
+                ) {
+                    val items = app.app.backup.replacedEntries()
+                    if (items == null) app.say(cannotOpenCopy) else transfer.show(ImportSource.PASSMANAGER, items, null)
+                }
+            }
             Text(stringResource(R.string.backup_tip), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(stringResource(R.string.backup_sync_tip), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+    TransferDialogs(transfer)
+    if (askUndo) {
+        val needsPassword = remember { app.app.backup.undoNeedsPassword() }
+        AlertDialog(
+            onDismissRequest = { askUndo = false },
+            icon = { PassIcon(R.drawable.ic_undo, null) },
+            title = { Text(stringResource(R.string.sync_undo_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(if (needsPassword) R.string.sync_undo_join_text else R.string.sync_undo_confirm_text))
+                    if (needsPassword) {
+                        PasswordField(
+                            value = undoPassword,
+                            onValueChange = {
+                                undoPassword = it
+                                undoWrong = false
+                            },
+                            label = stringResource(R.string.sync_undo_password),
+                            isError = undoWrong,
+                        )
+                        if (undoWrong) Text(stringResource(R.string.sync_key_wrong), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !needsPassword || undoPassword.isNotEmpty(),
+                    onClick = {
+                        scope.launch {
+                            when (app.app.backup.undoLastSync(undoPassword.takeIf { needsPassword })) {
+                                UnlockResult.OK -> {
+                                    if (needsPassword) app.app.biometric.disable()
+                                    askUndo = false
+                                    app.say(undone)
+                                }
+                                UnlockResult.WRONG_PASSWORD -> undoWrong = true
+                                else -> {
+                                    askUndo = false
+                                    app.say(undoExpired)
+                                }
+                            }
+                        }
+                    },
+                ) { Text(stringResource(R.string.sync_undo)) }
+            },
+            dismissButton = { TextButton(onClick = { askUndo = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
     if (askOff) {
         ConfirmDialog(
@@ -183,6 +277,33 @@ fun BackupScreen() {
             },
             onDismiss = { askOff = false },
         )
+    }
+}
+
+/** A recovery option on the Backup screen (undo a sync, or get entries back from a replaced file). */
+@Composable
+private fun SafetyCard(
+    icon: Int,
+    title: String,
+    text: String,
+    action: String,
+    secondary: String? = null,
+    onSecondary: () -> Unit = {},
+    onAction: () -> Unit,
+) {
+    Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PassIcon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(10.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium)
+            }
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onAction) { Text(action) }
+                if (secondary != null) TextButton(onClick = onSecondary) { Text(secondary) }
+            }
+        }
     }
 }
 

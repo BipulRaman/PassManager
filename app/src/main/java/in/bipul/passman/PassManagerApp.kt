@@ -2,6 +2,7 @@ package `in`.bipul.passman
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import `in`.bipul.passman.backup.AutoBackup
 import `in`.bipul.passman.data.Settings
 import `in`.bipul.passman.exchange.CredentialExchange
@@ -25,7 +26,7 @@ class PassManagerApp : Application() {
 
     val settings: Settings by lazy { Settings(getSharedPreferences("settings", MODE_PRIVATE)) }
 
-    val vault: Vault by lazy { Vault(File(filesDir, "vault")) }
+    val vault: Vault by lazy { Vault(File(filesDir, "vault"), device = deviceName()) }
 
     val biometric: BiometricUnlock by lazy { BiometricUnlock(this, noBackupFilesDir) }
 
@@ -61,6 +62,18 @@ class PassManagerApp : Application() {
                 // Locked again already.
             }
         }
+        // Changes made on another phone can only be compared while unlocked.
+        backup.check(force = true)
+    }
+}
+
+/** This phone's name as people know it ("Samsung SM-S918B", "Google Pixel 8"), saved with the vault's changes. */
+private fun deviceName(): String {
+    val maker = Build.MANUFACTURER.orEmpty().trim().replaceFirstChar { it.titlecase() }
+    val model = Build.MODEL.orEmpty().trim()
+    return when {
+        model.startsWith(maker, ignoreCase = true) -> model
+        else -> "$maker $model".trim()
     }
 }
 

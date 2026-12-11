@@ -35,6 +35,10 @@ class VaultFile(
 
     fun withKey(kdf: KdfParams, salt: ByteArray, key: ByteArray) = VaultFile(vaultId, kdf, salt, key, data)
 
+    /** Whether [other] seals the vault key with the same master password setup (same KDF, salt and sealed key). */
+    fun sameKeyAs(other: VaultFile): Boolean =
+        vaultId == other.vaultId && kdf == other.kdf && salt.contentEquals(other.salt) && key.contentEquals(other.key)
+
     fun toBytes(): ByteArray = JSONObject()
         .put("app", APP)
         .put("format", FORMAT)

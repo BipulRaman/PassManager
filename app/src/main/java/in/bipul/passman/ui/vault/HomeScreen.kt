@@ -78,6 +78,7 @@ import `in`.bipul.passman.ui.components.ItemTile
 import `in`.bipul.passman.ui.components.PassIcon
 import `in`.bipul.passman.ui.components.Tile
 import `in`.bipul.passman.ui.health.healthColor
+import `in`.bipul.passman.ui.settings.BackupAlert
 import `in`.bipul.passman.ui.settings.SettingsTab
 import `in`.bipul.passman.ui.settings.rememberAutofillStatus
 import `in`.bipul.passman.ui.settings.rememberBiometricSetup
@@ -265,6 +266,7 @@ private fun VaultTab(
             onHealthClick = { app.nav.push(Screen.Health) },
             onLock = { app.vault.lock() },
         )
+        BackupAlert()
         if (vaultItems.isEmpty()) {
             Column(Modifier.fillMaxSize()) {
                 if (!prefs.checklistDismissed) Checklist(transfer, empty = true)

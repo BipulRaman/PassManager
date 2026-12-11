@@ -5,7 +5,10 @@ import android.net.Uri
 import `in`.bipul.passman.crypto.KdfParams
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
+import `in`.bipul.passman.vault.Login
+import `in`.bipul.passman.vault.UnlockResult
 import `in`.bipul.passman.vault.Vault
+import `in`.bipul.passman.vault.VaultSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -97,6 +100,150 @@ class AutoBackupTest {
             backup.turnOff()
             assertFalse(backup.current.on)
             assertFalse(backup.backUp())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `two phones sync through one file, only after review, with every guardrail`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val (uri, shared) = registerFile("shared-backup.json")
+            fun phone(name: String, vault: Vault) = AutoBackup(
+                context,
+                vault,
+                context.getSharedPreferences("sync-$name", Context.MODE_PRIVATE).also { it.edit().clear().commit() },
+                scope,
+                syncDir = temp.newFolder("sync-$name"),
+            )
+
+            // Phone A backs up; phone B is set up from that backup and uses the same file.
+            val vaultA = Vault(temp.newFolder(), fastKdf, io = Dispatchers.Unconfined, cpu = Dispatchers.Unconfined, device = "Phone A")
+            vaultA.create("master-pass")
+            vaultA.save(Item(id = "shared", type = ItemType.LOGIN, name = "Shared", login = Login("me", "one")))
+            val a = phone("a", vaultA)
+            assertTrue(a.turnOn(uri))
+            assertTrue(a.backUp())
+            val vaultB = Vault(temp.newFolder(), fastKdf, io = Dispatchers.Unconfined, cpu = Dispatchers.Unconfined, device = "Phone B")
+            assertEquals(UnlockResult.OK, vaultB.restoreBackup(shared.readBytes(), "master-pass"))
+            val b = phone("b", vaultB)
+            assertTrue(b.turnOn(uri))
+            assertTrue(b.backUp())
+
+            // B adds an entry: the file is still the one B last synced, so B writes it.
+            vaultB.save(Item(id = "from-b", type = ItemType.NOTE, name = "From B", notes = "hello"))
+            assertTrue(b.backUp())
+
+            // A changed something too: A finds B's change, and writes nothing until it's reviewed.
+            vaultA.save(vaultA.contents!!.items.first { it.id == "shared" }.let { it.copy(login = it.login.copy(password = "two")) })
+            val fileBeforeReview = shared.readBytes()
+            assertFalse(a.backUp())
+            assertEquals(BackupProblem.CHANGED, a.current.problem)
+            assertArrayEquals(fileBeforeReview, shared.readBytes())
+            val review = a.reviews.value!!
+            assertEquals("Phone B", review.writer)
+            assertEquals(listOf("from-b" to VaultSync.ChangeType.ADDED), review.analysis.incoming.map { it.id to it.type })
+            assertEquals(listOf("shared" to VaultSync.ChangeType.EDITED), review.analysis.outgoing.map { it.id to it.type })
+            assertEquals(SyncResult.DONE, a.applySync(emptyMap(), adoptKey = false, password = null))
+            assertNull(a.current.problem)
+            assertTrue(a.current.undoAt > 0)
+            assertEquals(setOf("shared", "from-b"), vaultA.contents!!.items.map { it.id }.toSet())
+
+            // B gets A's change the same way; then both agree and back up without asking.
+            assertFalse(b.backUp())
+            assertEquals(listOf("shared"), b.reviews.value!!.analysis.incoming.map { it.id })
+            assertEquals(SyncResult.DONE, b.applySync(emptyMap(), adoptKey = false, password = null))
+            assertEquals("two", vaultB.contents!!.items.first { it.id == "shared" }.login.password)
+            assertTrue(a.backUp())
+            assertNull(a.current.problem)
+            // In step, neither phone rewrites the file any more.
+            val settled = shared.readBytes()
+            assertTrue(b.backUp())
+            assertTrue(a.backUp())
+            assertArrayEquals(settled, shared.readBytes())
+
+            // B changes the master password: A only takes it with the new password typed in.
+            assertTrue(vaultB.changePassword("master-pass", "new-master"))
+            assertTrue(b.backUp())
+            assertFalse(a.backUp())
+            assertTrue(a.reviews.value!!.keyChanged)
+            assertEquals(SyncResult.WRONG_PASSWORD, a.applySync(emptyMap(), adoptKey = true, password = "guess"))
+            assertEquals(SyncResult.DONE, a.applySync(emptyMap(), adoptKey = true, password = "new-master"))
+            vaultA.lock()
+            assertEquals(UnlockResult.WRONG_PASSWORD, vaultA.unlock("master-pass"))
+            assertEquals(UnlockResult.OK, vaultA.unlock("new-master"))
+
+            // While locked, a file changed elsewhere is never written over.
+            vaultB.save(Item(id = "later", type = ItemType.NOTE, name = "Later"))
+            assertTrue(b.backUp())
+            vaultA.lock()
+            val lockedFile = shared.readBytes()
+            assertFalse(a.backUp())
+            assertEquals(BackupProblem.CHANGED, a.current.problem)
+            assertArrayEquals(lockedFile, shared.readBytes())
+            assertEquals(UnlockResult.OK, vaultA.unlock("new-master"))
+
+            // A damaged file is reported, never merged; replacing it keeps a copy.
+            shared.writeBytes("{\"app\":\"PassManager\",\"format\":1,\"vault\":\"x\"}".toByteArray())
+            assertFalse(a.backUp())
+            assertEquals(BackupProblem.DAMAGED, a.current.problem)
+            assertTrue(a.keepThisPhone())
+            assertArrayEquals(vaultA.fileBytes()!!, shared.readBytes())
+            assertTrue(a.current.replacedAt > 0)
+
+            // Undo puts A back as it was before its last sync (before B's new master password).
+            assertEquals(UnlockResult.OK, a.undoLastSync(null))
+            vaultA.lock()
+            assertEquals(UnlockResult.OK, vaultA.unlock("master-pass"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `undo lasts only until the vault changes, and a file the other phone repaired isn't replaced as damaged`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val (uri, shared) = registerFile("repaired-backup.json")
+            fun phone(name: String, vault: Vault) = AutoBackup(
+                context,
+                vault,
+                context.getSharedPreferences("repair-$name", Context.MODE_PRIVATE).also { it.edit().clear().commit() },
+                scope,
+                syncDir = temp.newFolder("repair-$name"),
+            )
+            val vaultA = Vault(temp.newFolder(), fastKdf, io = Dispatchers.Unconfined, cpu = Dispatchers.Unconfined, device = "Phone A")
+            vaultA.create("master-pass")
+            val a = phone("a", vaultA)
+            assertTrue(a.turnOn(uri))
+            assertTrue(a.backUp())
+            val vaultB = Vault(temp.newFolder(), fastKdf, io = Dispatchers.Unconfined, cpu = Dispatchers.Unconfined, device = "Phone B")
+            assertEquals(UnlockResult.OK, vaultB.restoreBackup(shared.readBytes(), "master-pass"))
+            val b = phone("b", vaultB)
+            assertTrue(b.turnOn(uri))
+            vaultB.save(Item(id = "from-b", type = ItemType.NOTE, name = "From B"))
+            assertTrue(b.backUp())
+            assertFalse(a.backUp())
+            assertEquals(SyncResult.DONE, a.applySync(emptyMap(), adoptKey = false, password = null))
+            assertTrue(a.current.undoAt > 0)
+
+            // A edits after the sync: undoing would lose that, so it's no longer offered.
+            vaultA.save(Item(id = "from-a", type = ItemType.NOTE, name = "From A"))
+            assertTrue(a.backUp())
+            assertEquals(0L, a.current.undoAt)
+            assertEquals(UnlockResult.NOT_VAULT, a.undoLastSync(null))
+
+            // The file gets damaged; B replaces it first. A's late "replace" must not overwrite B's good file.
+            shared.writeBytes("junk".toByteArray())
+            assertFalse(a.backUp())
+            assertEquals(BackupProblem.DAMAGED, a.current.problem)
+            assertFalse(b.backUp())
+            assertTrue(b.keepThisPhone())
+            val repaired = shared.readBytes()
+            assertFalse(a.keepThisPhone())
+            assertArrayEquals(repaired, shared.readBytes())
+            assertEquals(BackupProblem.CHANGED, a.current.problem)
         } finally {
             scope.cancel()
         }

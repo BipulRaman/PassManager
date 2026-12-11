@@ -62,6 +62,11 @@ sealed interface Screen {
     data object Passkeys : Screen {
         override val key = "passkeys"
     }
+
+    /** The backup file needs the user: changes from another phone to review, damage, another vault's file. */
+    data object SyncReview : Screen {
+        override val key = "sync-review"
+    }
 }
 
 /**

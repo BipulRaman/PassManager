@@ -7,11 +7,17 @@ import org.json.JSONObject
 /**
  * The vault's decrypted contents: every item, the sites and apps the user never wants to save logins for,
  * and the order the user put the 2FA codes in (item ids; codes not listed follow, A–Z).
+ *
+ * [generation] counts the vault's saves (syncing carries the highest on), so a backup file older than
+ * the one a phone last synced shows up; [writer] and [written] say which phone saved it last, and when.
  */
 data class VaultContents(
     val items: List<Item> = emptyList(),
     val neverSave: Set<String> = emptySet(),
     val totpOrder: List<String> = emptyList(),
+    val generation: Long = 0,
+    val writer: String = "",
+    val written: Long = 0,
 )
 
 /** How the vault's contents are written as JSON before they're encrypted. Empty values are left out. */
@@ -23,6 +29,9 @@ object ItemJson {
         .put("items", JSONArray().apply { contents.items.forEach { put(write(it)) } })
         .put("neverSave", JSONArray().apply { contents.neverSave.sorted().forEach { put(it) } })
         .apply { if (contents.totpOrder.isNotEmpty()) put("totpOrder", JSONArray(contents.totpOrder)) }
+        .apply { if (contents.generation > 0) put("generation", contents.generation) }
+        .apply { if (contents.writer.isNotEmpty()) put("writer", contents.writer) }
+        .apply { if (contents.written > 0) put("written", contents.written) }
         .toString()
 
     /** @throws JSONException if [text] isn't the vault's JSON. */
@@ -35,6 +44,9 @@ object ItemJson {
             items = (0 until items.length()).mapNotNull { items.optJSONObject(it)?.let(::readItem) },
             neverSave = (0 until never.length()).mapNotNull { never.optString(it).takeIf(String::isNotBlank) }.toSet(),
             totpOrder = (0 until order.length()).mapNotNull { order.optString(it).takeIf(String::isNotBlank) },
+            generation = o.optLong("generation", 0).coerceAtLeast(0),
+            writer = o.optString("writer").take(80),
+            written = o.optLong("written", 0).coerceAtLeast(0),
         )
     }
 

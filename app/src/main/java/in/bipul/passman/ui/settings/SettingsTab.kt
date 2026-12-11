@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import `in`.bipul.passman.BuildConfig
 import `in`.bipul.passman.R
+import `in`.bipul.passman.backup.BackupProblem
 import `in`.bipul.passman.backup.BackupState
 import `in`.bipul.passman.data.AutoLock
 import `in`.bipul.passman.data.ClipboardClear
@@ -315,6 +316,10 @@ fun themeLabel(v: ThemeMode): String = stringResource(
 @Composable
 fun backupSummary(b: BackupState): String = when {
     !b.on -> stringResource(R.string.backup_off)
+    b.problem == BackupProblem.CHANGED -> stringResource(R.string.backup_short_changed)
+    b.problem == BackupProblem.DAMAGED -> stringResource(R.string.sync_damaged_title)
+    b.problem == BackupProblem.OTHER_VAULT -> stringResource(R.string.sync_other_title)
+    b.problem == BackupProblem.NEWER_APP -> stringResource(R.string.sync_newer_title)
     b.problem != null -> stringResource(R.string.backup_problem_short)
     b.lastSaved > 0 -> stringResource(R.string.backup_last, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(b.lastSaved)))
     else -> stringResource(R.string.backup_waiting)

@@ -36,6 +36,7 @@ import `in`.bipul.passman.ui.settings.AboutScreen
 import `in`.bipul.passman.ui.settings.BackupScreen
 import `in`.bipul.passman.ui.settings.ChangePasswordScreen
 import `in`.bipul.passman.ui.settings.PasskeysScreen
+import `in`.bipul.passman.ui.settings.SyncReviewScreen
 import `in`.bipul.passman.ui.settings.TrashScreen
 import `in`.bipul.passman.ui.theme.LocalDarkTheme
 import `in`.bipul.passman.ui.theme.PassTheme
@@ -55,7 +56,7 @@ fun PassManagerUi(app: PassManagerApp, onDarkTheme: (Boolean) -> Unit, onSecure:
         val dark = LocalDarkTheme.current
         LaunchedEffect(dark) { onDarkTheme(dark) }
         LifecycleResumeEffect(Unit) {
-            app.backup.retryIfFailed()
+            app.backup.check()
             onPauseOrDispose { }
         }
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -111,6 +112,7 @@ private fun OpenVault(app: PassManagerApp, state: VaultState.Open, prefs: Prefer
                     Screen.Health -> HealthScreen(state)
                     Screen.Generator -> GeneratorScreen()
                     Screen.Passkeys -> PasskeysScreen(state)
+                    Screen.SyncReview -> SyncReviewScreen()
                 }
             }
         }

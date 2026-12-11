@@ -8,9 +8,15 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.core.content.edit
 import androidx.core.net.toUri
-import `in`.bipul.passman.vault.NewerVaultException
+import `in`.bipul.passman.formats.ImportMerge
+import `in`.bipul.passman.vault.Item
+import `in`.bipul.passman.vault.UnlockResult
 import `in`.bipul.passman.vault.Vault
+import `in`.bipul.passman.vault.VaultContents
 import `in`.bipul.passman.vault.VaultFile
+import `in`.bipul.passman.vault.VaultLockedException
+import `in`.bipul.passman.vault.VaultState
+import `in`.bipul.passman.vault.VaultSync
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -24,10 +30,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.MessageDigest
 
 enum class BackupProblem {
     /** The file couldn't be opened or written: its app is offline, or the permission is gone. */
@@ -36,8 +44,17 @@ enum class BackupProblem {
     /** The file holds something else, which is never overwritten. */
     NOT_A_BACKUP,
 
-    /** The file is another vault's backup, which is never overwritten. */
+    /** The file is another vault's backup, which is never overwritten (this phone can join that vault). */
     OTHER_VAULT,
+
+    /** The file changed outside this phone since it last synced: nothing is written until the user reviews it. */
+    CHANGED,
+
+    /** This vault's backup was changed outside this phone and no longer opens: damaged, or tampered with. */
+    DAMAGED,
+
+    /** A newer version of PassManager wrote the file; it's never overwritten by this one. */
+    NEWER_APP,
 }
 
 data class BackupState(
@@ -49,15 +66,49 @@ data class BackupState(
     val lastSaved: Long = 0,
     val problem: BackupProblem? = null,
     val failedAt: Long = 0,
+    /** When the last sync (or joining another vault) was applied; it can be undone while this is set. */
+    val undoAt: Long = 0,
+    /** When a changed or damaged backup file was replaced with this phone's vault; a copy of it is kept. */
+    val replacedAt: Long = 0,
 ) {
     val on: Boolean get() = uri.isNotEmpty()
 }
 
 /**
- * Automatic backup: the encrypted vault file, copied into one file the user picked (in Google Drive,
- * OneDrive or on the phone) a few seconds after every change. The file's own app (Drive, OneDrive)
- * uploads it, so PassManager itself never goes online. The copy opens with the master password, on
- * this phone or a new one (Restore from backup).
+ * What changed in the backup file outside this phone, for the user to review before anything is
+ * synced. [keyChanged]: the file opens with a different master password (changed on the other phone).
+ * [writer] and [written] say which phone saved the file last, and when.
+ */
+class SyncReview internal constructor(
+    val analysis: VaultSync.Analysis,
+    val keyChanged: Boolean,
+    val writer: String,
+    val written: Long,
+    internal val hash: String,
+    internal val remote: Vault.FileCheck.Opened,
+    internal val base: VaultContents?,
+)
+
+enum class SyncResult { DONE, WRONG_PASSWORD, FILE_CHANGED, FAILED }
+
+/**
+ * Automatic backup, and syncing phones through it: the encrypted vault file, copied into one file the
+ * user picked (in Google Drive, OneDrive or on the phone) a few seconds after every change. The file's
+ * own app (Drive, OneDrive) uploads it and brings other phones' copies down, so PassManager itself
+ * never goes online.
+ *
+ * Guardrails, so a backup is never lost or silently overwritten:
+ * - The SHA-256 of the file this phone last wrote or synced is kept, with a copy of that file (the base).
+ *   The file is only written over when it's still exactly that file (or empty, or identical).
+ * - A file changed elsewhere is opened with the vault key (AES-GCM: damage or tampering won't open)
+ *   and compared three ways (base, this phone, file). Only this phone's own changes are written without
+ *   asking; anything from the other phone waits for the user's review ([reviews]).
+ * - Applying a sync keeps a copy of this phone's vault first (Undo last sync); replacing a changed or
+ *   damaged file keeps a copy of it. A new master password from the other phone is only taken once
+ *   the user types it and it opens to this same vault key.
+ * - Every write is read back and compared; the file is checked again right before a sync is written.
+ * - Never overwritten: other files, other vaults' backups, files from newer app versions, and (while
+ *   the vault is locked, so nothing can be compared) a file changed elsewhere.
  */
 class AutoBackup(
     private val context: Context,
@@ -65,13 +116,24 @@ class AutoBackup(
     private val prefs: SharedPreferences,
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** This phone's private sync files (kept out of Android's backups). */
+    private val syncDir: File = File(context.noBackupFilesDir, "sync"),
 ) {
     private val resolver: ContentResolver get() = context.contentResolver
     private val mutex = Mutex()
     private val state = MutableStateFlow(read())
     val states: StateFlow<BackupState> = state.asStateFlow()
     val current: BackupState get() = state.value
+    private val review = MutableStateFlow<SyncReview?>(null)
+
+    /** Changes from another phone waiting for the user (only while unlocked). */
+    val reviews: StateFlow<SyncReview?> = review.asStateFlow()
     private var started = false
+    private var lastCheck = 0L
+
+    private val baseFile get() = File(syncDir, "base.json")
+    private val snapshotFile get() = File(syncDir, "before-sync.json")
+    private val replacedFile get() = File(syncDir, "replaced-backup.json")
 
     /** From now on, backs up a few seconds after every change to the vault. */
     @OptIn(FlowPreview::class)
@@ -81,12 +143,20 @@ class AutoBackup(
         scope.launch {
             vault.saves.drop(1).debounce(DELAY).collect { backUp() }
         }
+        // What's waiting for review holds decrypted entries: dropped as soon as the vault locks.
+        scope.launch {
+            vault.states.collect { if (it !is VaultState.Open) review.value = null }
+        }
     }
 
-    /** Back in the app: tries again if the last backup failed. */
-    fun retryIfFailed() {
+    /** Back in the app, or just unlocked: looks at the file again (changes from another phone, a failed backup). */
+    fun check(force: Boolean = false) {
         val s = state.value
-        if (s.on && s.problem == BackupProblem.UNREACHABLE) scope.launch { backUp() }
+        if (!s.on) return
+        val now = clock()
+        if (!force && now - lastCheck < CHECK_EVERY && s.problem == null) return
+        lastCheck = now
+        scope.launch { backUp() }
     }
 
     /** Backs up to [uri] from now on (a file just created, or picked). False if the app can't keep writing to it. */
@@ -98,55 +168,370 @@ class AutoBackup(
         }
         val previous = state.value.uri
         if (previous.isNotEmpty() && previous != uri.toString()) release(previous)
-        save(BackupState(uri = uri.toString(), name = displayName(uri), app = appName(uri)))
+        if (previous != uri.toString()) forgetBase()
+        save(state.value.copy(uri = uri.toString(), name = displayName(uri), app = appName(uri), lastSaved = 0, problem = null, failedAt = 0))
         scope.launch { backUp() }
         return true
     }
 
     fun turnOff() {
         val uri = state.value.uri
-        save(BackupState())
+        forgetBase()
+        save(state.value.copy(uri = "", name = "", app = "", lastSaved = 0, problem = null, failedAt = 0))
         if (uri.isNotEmpty()) release(uri)
     }
 
-    /** Backs up now; false if it failed. */
-    suspend fun backUp(): Boolean = mutex.withLock {
+    /** Backs up now (or finds changes to review); false if nothing was written. */
+    suspend fun backUp(): Boolean = mutex.withLock { sync() }
+
+    private suspend fun sync(): Boolean {
         val s = state.value
-        if (!s.on) return@withLock false
-        val bytes = vault.fileBytes() ?: return@withLock false
-        withContext(Dispatchers.IO) {
-            val uri = s.uri.toUri()
-            try {
-                val existing = read(uri)
-                if (existing.isNotEmpty()) {
-                    val file = try {
-                        VaultFile.parse(existing)
-                    } catch (e: NewerVaultException) {
-                        return@withContext failed(s, BackupProblem.NOT_A_BACKUP)
-                    } catch (e: IOException) {
-                        return@withContext failed(s, BackupProblem.NOT_A_BACKUP)
-                    }
-                    if (file.vaultId != vault.vaultId) return@withContext failed(s, BackupProblem.OTHER_VAULT)
+        if (!s.on) return false
+        val local = vault.fileBytes() ?: return false
+        dropStaleUndo(local)
+        return guarded(s) { uri ->
+            val existing = read(uri)
+            val lastHash = prefs.getString(LAST_HASH, null)
+            when {
+                existing.isEmpty() -> publish(s, uri, local)
+                existing.contentEquals(local) -> {
+                    remember(local)
+                    succeeded(s)
                 }
-                if (!existing.contentEquals(bytes)) overwrite(uri).use { it.write(bytes) }
-                if (state.value.uri == s.uri) save(state.value.copy(lastSaved = clock(), problem = null, failedAt = 0))
-                true
-            } catch (e: IOException) {
-                failed(s, BackupProblem.UNREACHABLE)
-            } catch (e: SecurityException) {
-                failed(s, BackupProblem.UNREACHABLE)
-            } catch (e: IllegalArgumentException) {
-                failed(s, BackupProblem.UNREACHABLE)
-            } catch (e: IllegalStateException) {
-                failed(s, BackupProblem.UNREACHABLE)
+                lastHash != null && sha256(existing) == lastHash ->
+                    // Still the file this phone last wrote, and still this vault's (it may have just left a joined one).
+                    if (parseOrNull(existing)?.vaultId == vault.vaultId) publish(s, uri, local) else failed(s, BackupProblem.OTHER_VAULT)
+                else -> changedElsewhere(s, uri, existing, local, lastHash != null)
             }
         }
+    }
+
+    /** The file isn't the one this phone last wrote: work out what changed, and write only if nothing needs the user. */
+    private suspend fun changedElsewhere(s: BackupState, uri: Uri, existing: ByteArray, local: ByteArray, hadBase: Boolean): Boolean {
+        // Locked: nothing can be compared, so nothing is written; it's looked at again after unlocking.
+        if (!vault.isUnlocked) return failed(s, BackupProblem.CHANGED)
+        val check = try {
+            vault.inspect(existing)
+        } catch (e: VaultLockedException) {
+            return failed(s, BackupProblem.CHANGED)
+        }
+        return when (check) {
+            Vault.FileCheck.NotVault -> failed(s, if (hadBase) BackupProblem.DAMAGED else BackupProblem.NOT_A_BACKUP)
+            Vault.FileCheck.Newer -> failed(s, BackupProblem.NEWER_APP)
+            Vault.FileCheck.OtherVault -> failed(s, BackupProblem.OTHER_VAULT)
+            Vault.FileCheck.Damaged -> failed(s, BackupProblem.DAMAGED)
+            is Vault.FileCheck.Opened -> {
+                val mine = vault.contents ?: return failed(s, BackupProblem.CHANGED)
+                val baseBytes = readBase()
+                val base = baseBytes?.let { (vault.inspect(it) as? Vault.FileCheck.Opened)?.contents }
+                val baseFile = baseBytes?.let(::parseOrNull)
+                val localFile = parseOrNull(local) ?: return failed(s, BackupProblem.UNREACHABLE)
+                val analysis = VaultSync.analyze(base, mine, check.contents)
+                val keyChanged = !check.file.sameKeyAs(localFile) && (baseFile == null || !check.file.sameKeyAs(baseFile))
+                if (!analysis.needsReview && !keyChanged) {
+                    review.value = null
+                    if (vault.adoptIfSame(existing)) {
+                        // Already in step (the other phone saved the same vault): nothing to write, so phones settle.
+                        remember(existing)
+                        succeeded(s)
+                    } else {
+                        // Only this phone's own changes: the file gets them, saved as the newest version.
+                        vault.raiseGeneration(check.contents.generation)
+                        publish(s, uri, vault.fileBytes() ?: return false)
+                    }
+                } else {
+                    review.value = SyncReview(analysis, keyChanged, check.contents.writer, check.contents.written, sha256(existing), check, base)
+                    failed(s, BackupProblem.CHANGED)
+                }
+            }
+        }
+    }
+
+    /**
+     * Applies the reviewed changes: [choices] settles entries changed on both phones; [adoptKey] takes the
+     * other phone's new master password, which [password] must open to this same vault.
+     */
+    suspend fun applySync(choices: Map<String, VaultSync.Side>, adoptKey: Boolean, password: String?): SyncResult = mutex.withLock {
+        val pending = review.value ?: return@withLock SyncResult.FAILED
+        val s = state.value
+        if (!s.on) return@withLock SyncResult.FAILED
+        var result = SyncResult.FAILED
+        guarded(s) { uri ->
+            val existing = read(uri)
+            if (sha256(existing) != pending.hash) {
+                // Changed again since the review: look again rather than apply what the user didn't see.
+                review.value = null
+                sync()
+                result = SyncResult.FILE_CHANGED
+                return@guarded false
+            }
+            val takeKey = pending.keyChanged && adoptKey
+            if (takeKey && (password.isNullOrEmpty() || !vault.keyMatches(pending.remote.file, password))) {
+                result = SyncResult.WRONG_PASSWORD
+                return@guarded false
+            }
+            val before = vault.fileBytes() ?: return@guarded false
+            // Merged with the vault as it is when saving, so nothing saved meanwhile is lost.
+            vault.applySync(if (takeKey) pending.remote.file else null) { current ->
+                VaultSync.merge(pending.base, current, pending.remote.contents, choices)
+            }
+            review.value = null
+            val adopted = vault.adoptIfSame(existing)
+            // Kept whatever happens to the file next: this phone's vault has already changed.
+            keepSnapshot(before)
+            val ok = if (adopted) {
+                // Took everything from the file and added nothing: the file already is the result.
+                remember(existing)
+                succeeded(s)
+            } else {
+                publish(s, uri, vault.fileBytes() ?: return@guarded false)
+            }
+            if (ok) result = SyncResult.DONE
+            ok
+        }
+        result
+    }
+
+    /** Replaces a changed or damaged backup file with this phone's vault, keeping a copy of the file first. */
+    suspend fun keepThisPhone(): Boolean = mutex.withLock {
+        val s = state.value
+        if (!s.on || (s.problem != BackupProblem.CHANGED && s.problem != BackupProblem.DAMAGED)) return@withLock false
+        val pending = review.value
+        guarded(s) { uri ->
+            val existing = read(uri)
+            if (pending != null && sha256(existing) != pending.hash) {
+                review.value = null
+                return@guarded sync()
+            }
+            if (pending == null) {
+                // Replacing a damaged file: only if it still doesn't open (the other phone may have fixed it since).
+                val stillDamaged = existing.isEmpty() || when (vault.inspect(existing)) {
+                    Vault.FileCheck.NotVault, Vault.FileCheck.Damaged -> true
+                    else -> false
+                }
+                if (!stillDamaged) return@guarded sync()
+            }
+            keepReplaced(existing)
+            // Saved as the newest version, so the other phone doesn't take it for an old copy.
+            pending?.let { vault.raiseGeneration(it.remote.contents.generation) }
+            review.value = null
+            publish(s, uri, vault.fileBytes() ?: return@guarded false)
+        }
+    }
+
+    /**
+     * Joins the vault whose backup is the chosen file (made on another phone), which [password] opens:
+     * this phone's entries are added to it, and a copy of this phone's own vault is kept (Undo).
+     * Fingerprint unlock must be set up again afterwards: the vault key is that vault's.
+     */
+    suspend fun join(password: String): UnlockResult = mutex.withLock {
+        val s = state.value
+        if (!s.on) return@withLock UnlockResult.NOT_VAULT
+        val mine = vault.contents ?: return@withLock UnlockResult.DAMAGED
+        val before = vault.fileBytes() ?: return@withLock UnlockResult.DAMAGED
+        val existing = try {
+            withContext(Dispatchers.IO) { read(s.uri.toUri()) }
+        } catch (e: IOException) {
+            failed(s, BackupProblem.UNREACHABLE)
+            return@withLock UnlockResult.NOT_VAULT
+        } catch (e: SecurityException) {
+            failed(s, BackupProblem.UNREACHABLE)
+            return@withLock UnlockResult.NOT_VAULT
+        }
+        // This phone's own vault is kept before anything replaces it (it opens with its old master password).
+        val pendingSnapshot = File(syncDir, "before-join.json")
+        try {
+            writeAtomically(pendingSnapshot, before)
+        } catch (e: IOException) {
+            return@withLock UnlockResult.DAMAGED
+        }
+        val result = vault.restoreBackup(existing, password)
+        if (result != UnlockResult.OK) {
+            pendingSnapshot.delete()
+            return@withLock result
+        }
+        if (!pendingSnapshot.renameTo(snapshotFile)) {
+            snapshotFile.delete()
+            pendingSnapshot.renameTo(snapshotFile)
+        }
+        save(state.value.copy(undoAt = clock()))
+        try {
+            val joined = vault.contents ?: return@withLock UnlockResult.OK
+            val plan = ImportMerge.plan(mine.items, joined.items)
+            if (plan.changes > 0) vault.applyImport(plan.added, plan.updated)
+            for (target in mine.neverSave - joined.neverSave) vault.setNeverSave(target, true)
+            // The file as joined is where syncing starts from: what this phone added goes out as its own changes.
+            remember(existing)
+            bindUndo()
+            sync()
+        } catch (e: IOException) {
+            // Joined; this phone's entries are still in the kept copy (Undo), and the next backup tries again.
+        } catch (e: VaultLockedException) {
+            // Locked meanwhile: the next unlock carries on.
+        }
+        UnlockResult.OK
+    }
+
+    /** Whether undoing needs the master password of this phone's previous vault (after joining another one). */
+    fun undoNeedsPassword(): Boolean {
+        val snapshot = readOrNull(snapshotFile) ?: return false
+        return parseOrNull(snapshot)?.vaultId != vault.vaultId
+    }
+
+    /** Puts this phone's vault back as it was before the last sync (or before joining another vault). */
+    suspend fun undoLastSync(password: String?): UnlockResult = mutex.withLock {
+        val snapshot = readOrNull(snapshotFile) ?: return@withLock UnlockResult.NOT_VAULT
+        // Only while this phone's vault is exactly as the sync left it: later edits (or a new master
+        // password) would otherwise be lost without a word.
+        if (!undoStillValid(vault.fileBytes())) {
+            dropUndo()
+            return@withLock UnlockResult.NOT_VAULT
+        }
+        val newest = vault.contents?.generation ?: 0
+        val vaultBefore = vault.vaultId
+        val result = when {
+            vault.restoreSnapshot(snapshot) -> UnlockResult.OK
+            password.isNullOrEmpty() -> UnlockResult.WRONG_PASSWORD
+            else -> vault.restoreBackup(snapshot, password)
+        }
+        if (result != UnlockResult.OK) return@withLock result
+        // Back to this phone's own vault (after joining another): the backup file is that other vault's now.
+        if (vault.vaultId != vaultBefore) forgetBase()
+        // Newer than anything synced so far, so the other phone sees the undo as changes, not as an old copy.
+        try {
+            vault.raiseGeneration(newest)
+        } catch (e: VaultLockedException) {
+            // Locked meanwhile: it's raised with the next change.
+        }
+        dropUndo()
+        review.value = null
+        sync()
+        UnlockResult.OK
+    }
+
+    /** The entries in the backup file this phone replaced, if it opens with this vault's key (to import back). */
+    fun replacedEntries(): List<Item>? {
+        val bytes = readOrNull(replacedFile) ?: return null
+        val opened = try {
+            vault.inspect(bytes) as? Vault.FileCheck.Opened
+        } catch (e: VaultLockedException) {
+            null
+        }
+        return opened?.contents?.items?.filter { !it.inTrash }
+    }
+
+    fun discardReplaced() {
+        replacedFile.delete()
+        save(state.value.copy(replacedAt = 0))
+    }
+
+    /** Runs [block] on the file, turning the ways a document can fail into [BackupProblem.UNREACHABLE]. */
+    private suspend fun guarded(s: BackupState, block: suspend (Uri) -> Boolean): Boolean = withContext(Dispatchers.IO) {
+        try {
+            block(s.uri.toUri())
+        } catch (e: IOException) {
+            failed(s, BackupProblem.UNREACHABLE)
+        } catch (e: SecurityException) {
+            failed(s, BackupProblem.UNREACHABLE)
+        } catch (e: IllegalArgumentException) {
+            failed(s, BackupProblem.UNREACHABLE)
+        } catch (e: IllegalStateException) {
+            failed(s, BackupProblem.UNREACHABLE)
+        }
+    }
+
+    /** Writes [bytes] to the file, reads them back to be sure, and remembers them as the last synced file. */
+    private fun publish(s: BackupState, uri: Uri, bytes: ByteArray): Boolean {
+        overwrite(uri).use { it.write(bytes) }
+        if (!read(uri).contentEquals(bytes)) throw IOException("The backup file didn't keep what was written")
+        remember(bytes)
+        return succeeded(s)
+    }
+
+    private fun succeeded(s: BackupState): Boolean {
+        if (state.value.uri == s.uri) save(state.value.copy(lastSaved = clock(), problem = null, failedAt = 0))
+        return true
     }
 
     private fun failed(s: BackupState, problem: BackupProblem): Boolean {
         if (state.value.uri == s.uri) save(state.value.copy(problem = problem, failedAt = clock()))
         return false
     }
+
+    /** [bytes] are the file as this phone last wrote or synced it: its fingerprint, and a copy to compare with. */
+    private fun remember(bytes: ByteArray) {
+        writeAtomically(baseFile, bytes)
+        prefs.edit { putString(LAST_HASH, sha256(bytes)) }
+    }
+
+    private fun forgetBase() {
+        baseFile.delete()
+        prefs.edit { remove(LAST_HASH) }
+        review.value = null
+    }
+
+    private fun readBase(): ByteArray? {
+        val bytes = readOrNull(baseFile) ?: return null
+        // The copy must still be what the fingerprint says, or it isn't trusted as the base.
+        return bytes.takeIf { sha256(it) == prefs.getString(LAST_HASH, null) }
+    }
+
+    /** Keeps [bytes], this phone's vault before a sync, for Undo; valid while the vault stays as the sync left it. */
+    private fun keepSnapshot(bytes: ByteArray?) {
+        if (bytes == null) return
+        writeAtomically(snapshotFile, bytes)
+        save(state.value.copy(undoAt = clock()))
+        bindUndo()
+    }
+
+    private fun bindUndo() {
+        vault.fileBytes()?.let { prefs.edit { putString(UNDO_HASH, sha256(it)) } }
+    }
+
+    private fun undoStillValid(local: ByteArray?): Boolean =
+        local != null && snapshotFile.exists() && prefs.getString(UNDO_HASH, null) == sha256(local)
+
+    /** Undo is offered only right after a sync: once this phone's vault changes, the copy goes. */
+    private fun dropStaleUndo(local: ByteArray) {
+        if (state.value.undoAt > 0 && !undoStillValid(local)) dropUndo()
+    }
+
+    private fun dropUndo() {
+        snapshotFile.delete()
+        prefs.edit { remove(UNDO_HASH) }
+        if (state.value.undoAt != 0L) save(state.value.copy(undoAt = 0))
+    }
+
+    private fun keepReplaced(bytes: ByteArray) {
+        if (bytes.isEmpty()) return
+        writeAtomically(replacedFile, bytes)
+        save(state.value.copy(replacedAt = clock()))
+    }
+
+    private fun writeAtomically(target: File, bytes: ByteArray) {
+        syncDir.mkdirs()
+        val tmp = File(syncDir, target.name + ".tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(target)) {
+            target.delete()
+            if (!tmp.renameTo(target)) throw IOException("Couldn't save " + target.name)
+        }
+    }
+
+    private fun readOrNull(f: File): ByteArray? = try {
+        if (f.exists()) f.readBytes() else null
+    } catch (e: IOException) {
+        null
+    }
+
+    private fun parseOrNull(bytes: ByteArray): VaultFile? = try {
+        VaultFile.parse(bytes)
+    } catch (e: IOException) {
+        null
+    }
+
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     private fun read(uri: Uri): ByteArray {
         val input = resolver.openInputStream(uri) ?: throw FileNotFoundException(uri.toString())
@@ -220,6 +605,8 @@ class AutoBackup(
         lastSaved = prefs.getLong(LAST_SAVED, 0),
         problem = BackupProblem.entries.firstOrNull { it.name == prefs.getString(PROBLEM, null) },
         failedAt = prefs.getLong(FAILED_AT, 0),
+        undoAt = prefs.getLong(UNDO_AT, 0),
+        replacedAt = prefs.getLong(REPLACED_AT, 0),
     )
 
     private fun save(s: BackupState) {
@@ -230,6 +617,8 @@ class AutoBackup(
             putLong(LAST_SAVED, s.lastSaved)
             putString(PROBLEM, s.problem?.name)
             putLong(FAILED_AT, s.failedAt)
+            putLong(UNDO_AT, s.undoAt)
+            putLong(REPLACED_AT, s.replacedAt)
         }
         state.value = s
     }
@@ -247,5 +636,12 @@ class AutoBackup(
         private const val LAST_SAVED = "last_saved"
         private const val PROBLEM = "problem"
         private const val FAILED_AT = "failed_at"
+        private const val UNDO_AT = "undo_at"
+        private const val REPLACED_AT = "replaced_at"
+        private const val LAST_HASH = "last_hash"
+        private const val UNDO_HASH = "undo_hash"
+
+        /** How often coming back to the app looks at the file again. */
+        private const val CHECK_EVERY = 15_000L
     }
 }
