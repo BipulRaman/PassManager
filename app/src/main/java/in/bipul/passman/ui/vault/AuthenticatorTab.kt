@@ -1,5 +1,6 @@
 package `in`.bipul.passman.ui.vault
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -87,9 +88,13 @@ import kotlinx.coroutines.withContext
 /** A login paired with its parsed 2FA secret, ready to display a live ticking code. */
 data class TotpEntry(val item: Item, val secret: OtpSecret)
 
-/** Active vault items that have a valid TOTP secret, filtered by [query] and sorted A–Z. */
-fun totpEntries(items: List<Item>, query: String = ""): List<TotpEntry> {
+/**
+ * Active vault items that have a valid TOTP secret, filtered by [query]: in the user's [order] (item ids),
+ * then the rest A–Z.
+ */
+fun totpEntries(items: List<Item>, query: String = "", order: List<String> = emptyList()): List<TotpEntry> {
     val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val rank = order.withIndex().associate { (index, id) -> id to index }
     return items.asSequence()
         .filter { !it.inTrash && it.type == ItemType.LOGIN && it.login.totp.isNotBlank() }
         .mapNotNull { item -> Totp.parse(item.login.totp)?.let { TotpEntry(item, it) } }
@@ -104,7 +109,11 @@ fun totpEntries(items: List<Item>, query: String = ""): List<TotpEntry> {
             ).joinToString(" ").lowercase()
             words.all { it in haystack }
         }
-        .sortedWith(compareBy<TotpEntry, String>(String.CASE_INSENSITIVE_ORDER) { it.item.name }.thenBy { it.item.id })
+        .sortedWith(
+            compareBy<TotpEntry> { rank[it.item.id] ?: Int.MAX_VALUE }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.item.name }
+                .thenBy { it.item.id },
+        )
         .toList()
 }
 
@@ -138,8 +147,11 @@ fun AuthenticatorTab(
         }
     }
 
-    val allEntries = remember(state.revision) { totpEntries(state.active) }
-    val entries = remember(state.revision, query) { totpEntries(state.active, query) }
+    val order = state.contents.totpOrder
+    val allEntries = remember(state.revision) { totpEntries(state.active, order = order) }
+    val entries = remember(state.revision, query) { totpEntries(state.active, query, order) }
+    var reordering by remember { mutableStateOf(false) }
+    BackHandler(enabled = reordering) { reordering = false }
 
     val notTotp = stringResource(R.string.totp_invalid)
     val noQr = stringResource(R.string.qr_not_found)
@@ -180,9 +192,27 @@ fun AuthenticatorTab(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(stringResource(R.string.auth_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            if (allEntries.size > 1 && !reordering) {
+                IconButton(onClick = {
+                    query = ""
+                    reordering = true
+                }) { PassIcon(R.drawable.ic_swap_vert, stringResource(R.string.auth_reorder)) }
+            }
             IconButton(onClick = { app.vault.lock() }) { PassIcon(R.drawable.ic_lock, stringResource(R.string.lock_now)) }
         }
-        if (allEntries.isEmpty()) {
+        if (reordering && allEntries.size > 1) {
+            ReorderCodes(
+                entries = allEntries,
+                onDone = { ids ->
+                    reordering = false
+                    if (ids != allEntries.map { it.item.id }) app.launch { app.vault.setTotpOrder(ids) }
+                },
+                onSortAz = {
+                    reordering = false
+                    app.launch { app.vault.setTotpOrder(emptyList()) }
+                },
+            )
+        } else if (allEntries.isEmpty()) {
             EmptyState(
                 icon = R.drawable.ic_timer,
                 title = stringResource(R.string.auth_empty_title),

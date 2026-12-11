@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import `in`.bipul.passman.PassManagerApp
 import `in`.bipul.passman.data.Preferences
+import `in`.bipul.passman.ui.generator.GeneratorScreen
 import `in`.bipul.passman.ui.health.HealthScreen
 import `in`.bipul.passman.ui.lock.SetupScreen
 import `in`.bipul.passman.ui.lock.UnlockScreen
@@ -101,13 +102,14 @@ private fun OpenVault(app: PassManagerApp, state: VaultState.Open, prefs: Prefer
             holder.SaveableStateProvider(screen.key) {
                 when (screen) {
                     Screen.Home -> HomeScreen(state, prefs)
-                    is Screen.Details -> ItemScreen(state.find(screen.id), state.active)
+                    is Screen.Details -> ItemScreen(state.find(screen.id))
                     is Screen.Edit -> EditScreen(screen, state)
                     Screen.Trash -> TrashScreen(state)
                     Screen.Backup -> BackupScreen()
                     Screen.ChangePassword -> ChangePasswordScreen()
                     Screen.About -> AboutScreen()
                     Screen.Health -> HealthScreen(state)
+                    Screen.Generator -> GeneratorScreen()
                     Screen.Passkeys -> PasskeysScreen(state)
                 }
             }

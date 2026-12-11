@@ -251,6 +251,9 @@ class Vault(
         contents.copy(neverSave = if (never) contents.neverSave + target else contents.neverSave - target)
     }
 
+    /** The order the user chose for the 2FA tab ([ids] of 2FA entries); empty: A–Z. */
+    suspend fun setTotpOrder(ids: List<String>) = change { it.copy(totpOrder = ids) }
+
     /** Deletes items that have been in the Trash longer than [days] days. */
     suspend fun purgeTrash(days: Int = TRASH_DAYS) = change { contents ->
         val cutoff = clock() - days * DAY
@@ -343,7 +346,11 @@ class Vault(
     private suspend fun change(transform: (VaultContents) -> VaultContents) = mutex.withLock {
         val open = state.value as? VaultState.Open ?: throw VaultLockedException()
         // Passwords, 2FA codes and passkeys are always kept as separate entries, whatever the change.
-        val next = transform(open.contents).let { c -> c.copy(items = c.items.flatMap(Item::separated)) }
+        val next = transform(open.contents).let { c ->
+            val items = c.items.flatMap(Item::separated)
+            val ids = items.mapTo(HashSet()) { it.id }
+            c.copy(items = items, totpOrder = c.totpOrder.filter { it in ids }.distinct())
+        }
         if (next == open.contents) return@withLock
         val f = file ?: throw VaultLockedException()
         val vaultKey = synchronized(keyLock) { key?.copyOf() } ?: throw VaultLockedException()

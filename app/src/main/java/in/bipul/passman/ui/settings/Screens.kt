@@ -2,6 +2,9 @@ package `in`.bipul.passman.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.text.format.DateUtils
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,11 +23,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -41,25 +47,30 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import `in`.bipul.passman.BuildConfig
 import `in`.bipul.passman.R
 import `in`.bipul.passman.backup.BackupProblem
 import `in`.bipul.passman.generator.StrengthMeter
 import `in`.bipul.passman.ui.LocalAppState
+import `in`.bipul.passman.ui.Screen
 import `in`.bipul.passman.ui.components.BackTopBar
 import `in`.bipul.passman.ui.components.ConfirmDialog
 import `in`.bipul.passman.ui.components.EmptyState
+import `in`.bipul.passman.ui.components.ItemTile
 import `in`.bipul.passman.ui.components.PassIcon
 import `in`.bipul.passman.ui.components.PasswordField
 import `in`.bipul.passman.ui.components.SectionTitle
 import `in`.bipul.passman.ui.components.StrengthMeterBar
 import `in`.bipul.passman.ui.components.Tile
+import `in`.bipul.passman.ui.components.kindName
 import `in`.bipul.passman.ui.lock.MIN_MASTER_PASSWORD
 import `in`.bipul.passman.ui.theme.Depth
-import `in`.bipul.passman.ui.vault.ItemRow
+import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.Vault
 import `in`.bipul.passman.vault.VaultFile
 import `in`.bipul.passman.vault.VaultState
@@ -175,10 +186,19 @@ fun BackupScreen() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrashScreen(state: VaultState.Open) {
     val app = LocalAppState.current
     var askEmpty by remember { mutableStateOf(false) }
+    var chosen by remember { mutableStateOf<String?>(null) }
+    var askDelete by remember { mutableStateOf<Item?>(null) }
+    val restoredMsg = stringResource(R.string.restored)
+    val now = remember(state.revision) { System.currentTimeMillis() }
+    fun restore(item: Item) {
+        app.launch { app.vault.restore(setOf(item.id)) }
+        app.say(restoredMsg.format(item.name))
+    }
     Scaffold(
         topBar = {
             BackTopBar(stringResource(R.string.trash), onBack = { app.nav.pop() }) {
@@ -203,14 +223,90 @@ fun TrashScreen(state: VaultState.Open) {
                 )
             }
             items(state.trash, key = { it.id }) { item ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { ItemRow(item, trailingCopy = false) }
-                    IconButton(onClick = { app.launch { app.vault.restore(setOf(item.id)) } }) {
-                        PassIcon(R.drawable.ic_restore, stringResource(R.string.restore), tint = MaterialTheme.colorScheme.primary)
+                Row(
+                    Modifier.fillMaxWidth().clickable { chosen = item.id }.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ItemTile(item)
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(item.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            deletedLine(item, now),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    FilledTonalButton(onClick = { restore(item) }, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                        PassIcon(R.drawable.ic_undo, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.restore))
                     }
                 }
             }
         }
+    }
+    state.trash.firstOrNull { it.id == chosen }?.let { item ->
+        ModalBottomSheet(onDismissRequest = { chosen = null }) {
+            Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 32.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ItemTile(item, 52.dp)
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(item.name, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(kindName(item.type, item.kind), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(deletedLine(item, now), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(onClick = {
+                        chosen = null
+                        restore(item)
+                    }, modifier = Modifier.weight(1f)) {
+                        PassIcon(R.drawable.ic_undo, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.restore))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            chosen = null
+                            askDelete = item
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                    ) {
+                        PassIcon(R.drawable.ic_delete_forever, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.delete_forever))
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        chosen = null
+                        app.nav.push(Screen.Details(item.id))
+                    },
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp),
+                ) { Text(stringResource(R.string.trash_view_details)) }
+            }
+        }
+    }
+    askDelete?.let { item ->
+        ConfirmDialog(
+            title = stringResource(R.string.delete_forever_title),
+            text = stringResource(R.string.delete_forever_text, item.name),
+            confirm = stringResource(R.string.delete_forever),
+            danger = true,
+            onConfirm = {
+                askDelete = null
+                app.launch { app.vault.deleteForever(setOf(item.id)) }
+            },
+            onDismiss = { askDelete = null },
+        )
     }
     if (askEmpty) {
         ConfirmDialog(
@@ -225,6 +321,19 @@ fun TrashScreen(state: VaultState.Open) {
             onDismiss = { askEmpty = false },
         )
     }
+}
+
+/** "Password · deleted 2 days ago · gone in 28 days". */
+@Composable
+private fun deletedLine(item: Item, now: Long): String {
+    val day = DateUtils.DAY_IN_MILLIS
+    val daysLeft = (Vault.TRASH_DAYS - ((now - item.deleted).coerceAtLeast(0) / day).toInt()).coerceAtLeast(1)
+    val ago = DateUtils.getRelativeTimeSpanString(item.deleted, now, DateUtils.MINUTE_IN_MILLIS).toString()
+    return listOf(
+        kindName(item.type, item.kind),
+        stringResource(R.string.trash_deleted_when, ago),
+        pluralStringResource(R.plurals.trash_days_left, daysLeft, daysLeft),
+    ).joinToString(" · ")
 }
 
 @Composable

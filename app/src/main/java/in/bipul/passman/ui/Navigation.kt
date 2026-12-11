@@ -28,12 +28,9 @@ sealed interface Screen {
         override val key get() = "item/$id"
     }
 
-    /**
-     * [id] null: a new item of [type] (in [folder]). [startTotp]: a new 2FA entry, its scanner open;
-     * [from]: the entry it's for (its name, account and websites are filled in).
-     */
-    data class Edit(val id: String?, val type: ItemType, val folder: String = "", val startTotp: Boolean = false, val from: String? = null) : Screen {
-        override val key get() = "edit/${id ?: ("new-" + type.key + (if (startTotp) "-totp" else "") + (from?.let { "-$it" } ?: ""))}"
+    /** [id] null: a new item of [type] (in [folder]). */
+    data class Edit(val id: String?, val type: ItemType, val folder: String = "") : Screen {
+        override val key get() = "edit/${id ?: ("new-" + type.key)}"
     }
 
     data object Trash : Screen {
@@ -56,13 +53,22 @@ sealed interface Screen {
         override val key = "health"
     }
 
+    /** The password and passphrase generator (from + New). */
+    data object Generator : Screen {
+        override val key = "generator"
+    }
+
     /** Passkeys: the phone's passkey provider, copying to and from other apps, and the vault's passkeys. */
     data object Passkeys : Screen {
         override val key = "passkeys"
     }
 }
 
-enum class Tab { VAULT, AUTHENTICATOR, GENERATOR, SETTINGS }
+/**
+ * The bottom bar. Passwords and passkeys (Vault), 2FA codes, cards and notes each have a tab of their
+ * own and never share a list.
+ */
+enum class Tab { VAULT, AUTHENTICATOR, CARDS, NOTES, SETTINGS }
 
 @Stable
 class Navigator {

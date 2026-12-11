@@ -75,7 +75,6 @@ import `in`.bipul.passman.ui.components.Tile
 import `in`.bipul.passman.ui.components.kindIcon
 import `in`.bipul.passman.ui.components.kindName
 import `in`.bipul.passman.ui.components.typeIcon
-import `in`.bipul.passman.ui.components.typeName
 import `in`.bipul.passman.ui.generator.GeneratorPanel
 import `in`.bipul.passman.ui.scan.QrScanDialog
 import `in`.bipul.passman.ui.theme.Depth
@@ -94,18 +93,18 @@ import kotlinx.coroutines.withContext
 /**
  * What's being edited. Kept in memory only: never in the activity's saved state, which Android may write out.
  * A login is edited as what it holds ([kind]): a password, a 2FA code or a passkey, never more than one.
- * A new one is a password login, or (with [newTotp]) a 2FA entry, filled in from [template]'s account.
+ * A new one is a password login.
  */
 @Stable
-class EditState(val original: Item?, val type: ItemType, folder: String, template: Item? = null, newTotp: Boolean = false) {
-    val kind: LoginKind = original?.kind ?: if (newTotp) LoginKind.TOTP else LoginKind.PASSWORD
-    var name by mutableStateOf(original?.name ?: template?.name.orEmpty())
-    var folder by mutableStateOf(original?.folder ?: template?.folder ?: folder)
+class EditState(val original: Item?, val type: ItemType, folder: String) {
+    val kind: LoginKind = original?.kind ?: LoginKind.PASSWORD
+    var name by mutableStateOf(original?.name.orEmpty())
+    var folder by mutableStateOf(original?.folder ?: folder)
     var notes by mutableStateOf(original?.notes.orEmpty())
     var favorite by mutableStateOf(original?.favorite ?: false)
-    var login by mutableStateOf(original?.login ?: Login(username = template?.login?.username.orEmpty()))
+    var login by mutableStateOf(original?.login ?: Login())
     val uris = mutableStateListOf<String>().apply {
-        addAll((original ?: template)?.login?.uris?.ifEmpty { listOf("") } ?: listOf(""))
+        addAll(original?.login?.uris?.ifEmpty { listOf("") } ?: listOf(""))
     }
     var card by mutableStateOf(original?.card ?: Card())
     var identity by mutableStateOf(original?.identity ?: Identity())
@@ -164,8 +163,7 @@ class EditState(val original: Item?, val type: ItemType, folder: String, templat
 fun EditScreen(screen: Screen.Edit, state: VaultState.Open) {
     val app = LocalAppState.current
     val original = remember(screen.key) { screen.id?.let(state::find) }
-    val template = remember(screen.key) { screen.from?.let(state::find) }
-    val edit = remember(screen.key) { EditState(original, screen.type, screen.folder, template, newTotp = screen.startTotp) }
+    val edit = remember(screen.key) { EditState(original, screen.type, screen.folder) }
     val what = kindName(screen.type, edit.kind)
     var askDiscard by remember { mutableStateOf(false) }
     val untitled = stringResource(R.string.untitled)
@@ -217,7 +215,7 @@ fun EditScreen(screen: Screen.Edit, state: VaultState.Open) {
             TextInput(edit.name, { edit.name = it }, stringResource(R.string.name), capitalize = true)
             FolderInput(edit.folder, state.folders) { edit.folder = it }
             when (screen.type) {
-                ItemType.LOGIN -> LoginEditor(edit, startTotp = screen.startTotp && original == null)
+                ItemType.LOGIN -> LoginEditor(edit)
                 ItemType.CARD -> CardEditor(edit)
                 ItemType.IDENTITY -> IdentityEditor(edit)
                 ItemType.NOTE -> Unit
@@ -309,11 +307,11 @@ private fun FolderInput(value: String, folders: List<String>, onValueChange: (St
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LoginEditor(edit: EditState, startTotp: Boolean = false) {
+private fun LoginEditor(edit: EditState) {
     val context = LocalContext.current
     val app = LocalAppState.current
     var generator by remember { mutableStateOf(false) }
-    var totpSheet by remember { mutableStateOf(startTotp) }
+    var totpSheet by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
     var typingKey by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()

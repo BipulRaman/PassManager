@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,7 @@ import `in`.bipul.passman.ui.LocalAppState
 import `in`.bipul.passman.ui.Screen
 import `in`.bipul.passman.ui.components.BackTopBar
 import `in`.bipul.passman.ui.components.PassIcon
+import `in`.bipul.passman.ui.components.SearchPill
 import `in`.bipul.passman.ui.components.SectionTitle
 import `in`.bipul.passman.ui.components.Tile
 import `in`.bipul.passman.ui.transfer.Transfer
@@ -198,9 +200,8 @@ fun ExchangeDialogs(exchange: Exchange) {
 }
 
 /**
- * Everything about passkeys in one place: whether PassManager is the phone's passkey provider,
- * copying passkeys (with passwords and 2FA codes) from and to other password managers, and the
- * passkeys in the vault.
+ * Everything about passkeys in one place: the vault's passkeys (searchable), whether PassManager is the
+ * phone's passkey provider, and copying from and to other password managers.
  */
 @Composable
 fun PasskeysScreen(state: VaultState.Open) {
@@ -208,45 +209,62 @@ fun PasskeysScreen(state: VaultState.Open) {
     val status = rememberPasskeyStatus()
     val transfer = rememberTransfer { (app.vault.current as? VaultState.Open)?.contents?.items.orEmpty() }
     val exchange = rememberExchange(transfer)
-    val passkeys = remember(state.revision) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val all = remember(state.revision) {
         state.active.flatMap { item -> item.login.passkeys.map { item to it } }
             .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { (item, p) -> p.rpName.ifBlank { item.name } })
+    }
+    val shown = remember(all, query) {
+        val words = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        all.filter { (item, p) ->
+            val text = listOf(item.name, p.rpName, p.rpId, p.userName, p.userDisplayName, item.folder).joinToString(" ").lowercase()
+            words.all { it in text }
+        }
     }
     Scaffold(
         topBar = { BackTopBar(title = stringResource(R.string.passkeys), onBack = { app.nav.pop() }) },
         snackbarHost = { SnackbarHost(app.snackbar) },
     ) { padding ->
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 32.dp),
-        ) {
-            item(key = "provider") { ProviderCard(status) }
-            item(key = "move-title") { SectionTitle(stringResource(R.string.exchange_section)) }
-            item(key = "move") {
-                Group {
-                    Setting(R.drawable.ic_download, stringResource(R.string.exchange_copy_from), stringResource(R.string.exchange_copy_from_text)) { exchange.copyFrom() }
-                    Setting(R.drawable.ic_upload, stringResource(R.string.exchange_copy_to), stringResource(R.string.exchange_copy_to_text)) { exchange.copyTo() }
+        Column(Modifier.fillMaxSize().padding(top = padding.calculateTopPadding())) {
+            if (all.isNotEmpty()) SearchPill(query, { query = it }, stringResource(R.string.search_passkeys))
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 32.dp)) {
+                if (query.isBlank()) {
+                    item(key = "provider") { ProviderCard(status) }
+                    item(key = "move-title") { SectionTitle(stringResource(R.string.exchange_section)) }
+                    item(key = "move") {
+                        Group {
+                            Setting(R.drawable.ic_download, stringResource(R.string.exchange_copy_from), stringResource(R.string.exchange_copy_from_text)) { exchange.copyFrom() }
+                            Setting(R.drawable.ic_upload, stringResource(R.string.exchange_copy_to), stringResource(R.string.exchange_copy_to_text)) { exchange.copyTo() }
+                        }
+                        Text(
+                            stringResource(R.string.exchange_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        )
+                    }
+                    item(key = "list-title") { SectionTitle(stringResource(R.string.passkeys_list_title, all.size)) }
                 }
-                Text(
-                    stringResource(R.string.exchange_note),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                )
-            }
-            item(key = "list-title") { SectionTitle(stringResource(R.string.passkeys_list_title, passkeys.size)) }
-            if (passkeys.isEmpty()) {
-                item(key = "empty") {
-                    Text(
-                        stringResource(R.string.passkeys_list_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-                    )
-                }
-            } else {
-                items(passkeys, key = { (item, p) -> item.id + "/" + p.credentialId }) { (item, p) ->
-                    PasskeyRow(item, p) { app.nav.push(Screen.Details(item.id)) }
+                when {
+                    all.isEmpty() -> item(key = "empty") {
+                        Text(
+                            stringResource(R.string.passkeys_list_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        )
+                    }
+                    shown.isEmpty() -> item(key = "none") {
+                        Text(
+                            stringResource(R.string.no_results),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                        )
+                    }
+                    else -> items(shown, key = { (item, p) -> item.id + "/" + p.credentialId }) { (item, p) ->
+                        PasskeyRow(item, p) { app.nav.push(Screen.Details(item.id)) }
+                    }
                 }
             }
         }

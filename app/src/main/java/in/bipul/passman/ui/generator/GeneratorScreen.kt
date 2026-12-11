@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,10 +26,12 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,20 +58,23 @@ import `in`.bipul.passman.generator.Strength
 import `in`.bipul.passman.generator.StrengthMeter
 import `in`.bipul.passman.generator.Wordlist
 import `in`.bipul.passman.ui.LocalAppState
+import `in`.bipul.passman.ui.components.BackTopBar
 import `in`.bipul.passman.ui.components.PassIcon
 import `in`.bipul.passman.ui.components.StrengthMeterBar
 import `in`.bipul.passman.ui.components.colorized
 import kotlin.math.roundToInt
 
+/** The generator on its own (from + New); the password editor has it built in too. */
 @Composable
-fun GeneratorTab() {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text(
-            stringResource(R.string.tab_generator),
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.statusBarsPadding().padding(start = 20.dp, top = 20.dp, bottom = 4.dp),
-        )
-        GeneratorPanel(onUse = null)
+fun GeneratorScreen() {
+    val app = LocalAppState.current
+    Scaffold(
+        topBar = { BackTopBar(title = stringResource(R.string.tab_generator), onBack = { app.nav.pop() }) },
+        snackbarHost = { SnackbarHost(app.snackbar) },
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
+            GeneratorPanel(onUse = null)
+        }
     }
 }
 

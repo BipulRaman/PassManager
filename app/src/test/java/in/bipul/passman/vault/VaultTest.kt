@@ -181,6 +181,21 @@ class VaultTest {
     }
 
     @Test
+    fun `the 2FA order is saved with the vault and forgets deleted entries`() = runBlocking {
+        val dir = temp.newFolder()
+        val vault = newVault(dir)
+        vault.create("master-pass")
+        for (id in listOf("a", "b", "c")) vault.save(Item(id = id, type = ItemType.LOGIN, name = id, login = Login(totp = "JBSWY3DPEHPK3PXP")))
+        vault.setTotpOrder(listOf("c", "a", "b"))
+        vault.deleteForever(setOf("a"))
+        vault.lock()
+        val reloaded = newVault(dir)
+        reloaded.load()
+        assertEquals(UnlockResult.OK, reloaded.unlock("master-pass"))
+        assertEquals(listOf("c", "b"), (reloaded.current as VaultState.Open).contents.totpOrder)
+    }
+
+    @Test
     fun `password history, trash, restore, purge and neverSave work`() = runBlocking {
         var now = 10_000L
         val vault = newVault(clock = { now })

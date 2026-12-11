@@ -3,7 +3,6 @@ package `in`.bipul.passman.ui.vault
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import androidx.core.net.toUri
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -57,8 +56,6 @@ import `in`.bipul.passman.ui.components.FieldRow
 import `in`.bipul.passman.ui.components.ItemTile
 import `in`.bipul.passman.ui.components.PassIcon
 import `in`.bipul.passman.ui.components.strengthLabel
-import `in`.bipul.passman.ui.components.kindIcon
-import `in`.bipul.passman.ui.components.kindLabel
 import `in`.bipul.passman.ui.components.kindName
 import `in`.bipul.passman.ui.theme.Depth
 import `in`.bipul.passman.vault.Item
@@ -68,12 +65,9 @@ import `in`.bipul.passman.vault.Passkey
 import java.text.DateFormat
 import java.util.Date
 
-/**
- * An item's page: every field, with copy buttons; secrets hidden until revealed. A login's page also
- * lists the separate password, 2FA code and passkey entries for the same account among [all].
- */
+/** An item's page: every field, with copy buttons; secrets hidden until revealed. */
 @Composable
-fun ItemScreen(item: Item?, all: List<Item> = emptyList()) {
+fun ItemScreen(item: Item?) {
     val app = LocalAppState.current
     LaunchedEffect(item == null) { if (item == null) app.nav.pop() }
     if (item == null) return
@@ -151,7 +145,6 @@ fun ItemScreen(item: Item?, all: List<Item> = emptyList()) {
                 ItemType.NOTE -> Unit
             }
             if (item.type == ItemType.LOGIN && item.login.passkeys.isNotEmpty()) item { PasskeysSection(item) }
-            if (item.type == ItemType.LOGIN && !item.inTrash) item { Related(item, relatedEntries(item, all)) }
             if (item.type == ItemType.LOGIN && item.login.uris.isNotEmpty()) item { Websites(item) }
             if (item.notes.isNotEmpty()) {
                 item {
@@ -251,67 +244,6 @@ private fun LoginFields(item: Item) {
     }
 }
 
-/**
- * The other entries for the same account: passwords, 2FA codes and passkeys are kept apart, so a
- * login's page links to the others for the same site (and username, when both have one).
- */
-internal fun relatedEntries(item: Item, all: List<Item>): List<Item> {
-    if (item.type != ItemType.LOGIN) return emptyList()
-    fun sites(i: Item) = i.login.uris.mapNotNullTo(HashSet()) { Domains.hostOf(it)?.removePrefix("www.") ?: Domains.appOf(it)?.let { app -> "app:$app" } }
-    val mine = sites(item)
-    val name = item.name.trim().lowercase()
-    val user = item.login.username.trim().lowercase()
-    return all.filter { other ->
-        other.id != item.id && other.type == ItemType.LOGIN && !other.inTrash && other.kind != item.kind &&
-            (sites(other).any { it in mine } || (name.isNotEmpty() && other.name.trim().equals(name, ignoreCase = true))) &&
-            (user.isEmpty() || other.login.username.isBlank() || other.login.username.trim().equals(user, ignoreCase = true))
-    }.sortedWith(compareBy({ it.kind.ordinal }, { it.name.lowercase() }))
-}
-
-@Composable
-private fun Related(item: Item, related: List<Item>) {
-    val app = LocalAppState.current
-    val canAddCode = item.kind == LoginKind.PASSWORD && related.none { it.kind == LoginKind.TOTP }
-    if (related.isEmpty() && !canAddCode) return
-    Column {
-        if (related.isNotEmpty()) {
-            Text(
-                stringResource(R.string.related_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
-            )
-            FieldCard {
-                related.forEachIndexed { index, other ->
-                    if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
-                        Modifier.fillMaxWidth().clickable { app.nav.push(Screen.Details(other.id)) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PassIcon(kindIcon(other.kind), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.size(14.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(stringResource(kindLabel(other.kind)), style = MaterialTheme.typography.bodyLarge)
-                            val sub = listOf(other.name, other.login.username).filter { it.isNotBlank() }.distinct().joinToString(" · ")
-                            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        PassIcon(R.drawable.ic_chevron_right, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-        if (canAddCode) {
-            TextButton(
-                onClick = { app.nav.push(Screen.Edit(null, ItemType.LOGIN, item.folder, startTotp = true, from = item.id)) },
-                modifier = Modifier.padding(top = 2.dp),
-            ) {
-                PassIcon(R.drawable.ic_timer, null, Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text(stringResource(R.string.totp_add_separate))
-            }
-        }
-    }
-}
 @Composable
 private fun PasskeysSection(item: Item) {
     val app = LocalAppState.current

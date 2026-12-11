@@ -4,10 +4,14 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-/** The vault's decrypted contents: every item, and the sites and apps the user never wants to save logins for. */
+/**
+ * The vault's decrypted contents: every item, the sites and apps the user never wants to save logins for,
+ * and the order the user put the 2FA codes in (item ids; codes not listed follow, A–Z).
+ */
 data class VaultContents(
     val items: List<Item> = emptyList(),
     val neverSave: Set<String> = emptySet(),
+    val totpOrder: List<String> = emptyList(),
 )
 
 /** How the vault's contents are written as JSON before they're encrypted. Empty values are left out. */
@@ -18,6 +22,7 @@ object ItemJson {
         .put("format", FORMAT)
         .put("items", JSONArray().apply { contents.items.forEach { put(write(it)) } })
         .put("neverSave", JSONArray().apply { contents.neverSave.sorted().forEach { put(it) } })
+        .apply { if (contents.totpOrder.isNotEmpty()) put("totpOrder", JSONArray(contents.totpOrder)) }
         .toString()
 
     /** @throws JSONException if [text] isn't the vault's JSON. */
@@ -25,9 +30,11 @@ object ItemJson {
         val o = JSONObject(text)
         val items = o.optJSONArray("items") ?: JSONArray()
         val never = o.optJSONArray("neverSave") ?: JSONArray()
+        val order = o.optJSONArray("totpOrder") ?: JSONArray()
         return VaultContents(
             items = (0 until items.length()).mapNotNull { items.optJSONObject(it)?.let(::readItem) },
             neverSave = (0 until never.length()).mapNotNull { never.optString(it).takeIf(String::isNotBlank) }.toSet(),
+            totpOrder = (0 until order.length()).mapNotNull { order.optString(it).takeIf(String::isNotBlank) },
         )
     }
 

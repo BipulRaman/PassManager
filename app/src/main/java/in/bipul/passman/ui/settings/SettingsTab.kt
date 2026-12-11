@@ -65,6 +65,11 @@ fun SettingsTab(state: VaultState.Open, prefs: Preferences, transfer: Transfer) 
             modifier = Modifier.statusBarsPadding().padding(start = 20.dp, top = 20.dp, bottom = 4.dp),
         )
 
+        // Deleted items first: the place people look for when something went missing.
+        Group(Modifier.padding(top = 12.dp)) {
+            Setting(R.drawable.ic_delete, stringResource(R.string.trash), pluralStringResource(R.plurals.trash_count, state.trash.size, state.trash.size)) { app.nav.push(Screen.Trash) }
+        }
+
         // Unlocking and locking the vault.
         SectionTitle(stringResource(R.string.settings_security))
         Group {
@@ -143,11 +148,10 @@ fun SettingsTab(state: VaultState.Open, prefs: Preferences, transfer: Transfer) 
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
         )
 
-        // Keeping the vault safe from loss: the backup file, and deleted items.
+        // Keeping the vault safe from loss: the backup file.
         SectionTitle(stringResource(R.string.settings_backup))
         Group {
             Setting(R.drawable.ic_backup, stringResource(R.string.backup_title), backupSummary(backup)) { app.nav.push(Screen.Backup) }
-            Setting(R.drawable.ic_delete, stringResource(R.string.trash), pluralStringResource(R.plurals.trash_count, state.trash.size, state.trash.size)) { app.nav.push(Screen.Trash) }
         }
 
         // Moving data in and out: files, and other password managers on this phone.
@@ -247,9 +251,9 @@ fun SettingsTab(state: VaultState.Open, prefs: Preferences, transfer: Transfer) 
 }
 
 @Composable
-fun Group(content: @Composable () -> Unit) {
+fun Group(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Card(
-        modifier = Modifier.padding(horizontal = 16.dp),
+        modifier = modifier.padding(horizontal = 16.dp),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
     ) { Column(Modifier.padding(vertical = 4.dp)) { content() } }
