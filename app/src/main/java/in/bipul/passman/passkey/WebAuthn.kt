@@ -128,6 +128,7 @@ data class CreatePasskeyOptions(
     val excludeCredentialIds: Set<String>,
     val pubKeyCredAlgs: List<Int>,
     val attestation: String,
+    val userVerification: String = "preferred",
 )
 
 data class GetPasskeyOptions(
@@ -149,8 +150,20 @@ data class PasskeyAssertion(
 /** Pure-Kotlin WebAuthn / FIDO2 request parser and ceremony engine (registration & authentication). */
 object WebAuthn {
     // WebAuthn §6.1 authenticatorData flags: UP (0x01) | UV (0x04) | BE (0x08) | BS (0x10) | AT (0x40).
-    private const val FLAGS_CREATE: Byte = 0x5D
-    private const val FLAGS_GET: Byte = 0x1D
+    private const val FLAG_UV: Int = 0x04
+    private const val FLAGS_CREATE: Int = 0x5D
+    private const val FLAGS_GET: Int = 0x1D
+
+    /**
+     * The client data hash to sign: a verified browser's own (its origin was checked against the
+     * privileged-browser allowlist), never an app's. An app's hash could claim any website as its
+     * origin, so for apps PassManager always signs its own client data, which names the app
+     * (`android:apk-key-hash:…`) and lets the site check that the app is really its own.
+     */
+    fun clientDataHashFor(caller: CallerOrigin, supplied: ByteArray?): ByteArray? = supplied.takeIf { caller.isPrivilegedBrowser }
+
+    /** Whether the site asked for the user to be verified (a fingerprint, the screen lock or the master password). */
+    fun wantsUserVerification(userVerification: String): Boolean = !userVerification.equals("discouraged", ignoreCase = true)
 
     fun parseCreateOptions(requestJson: String): CreatePasskeyOptions {
         val root = try {
@@ -193,6 +206,7 @@ object WebAuthn {
 
         val excluded = parseDescriptorIds(root.optJSONArray("excludeCredentials"))
         val attestation = root.optString("attestation", "none").trim()
+        val uv = root.optJSONObject("authenticatorSelection")?.optString("userVerification", "preferred")?.trim()?.ifEmpty { null } ?: "preferred"
         return CreatePasskeyOptions(
             rpId = rpId,
             rpName = rpName,
@@ -203,6 +217,7 @@ object WebAuthn {
             excludeCredentialIds = excluded,
             pubKeyCredAlgs = algs,
             attestation = attestation,
+            userVerification = uv,
         )
     }
 
@@ -229,8 +244,9 @@ object WebAuthn {
     /**
      * Generates a new EC P-256 passkey and builds the W3C WebAuthn registration response JSON.
      *
-     * When [clientDataHash] is non-null (privileged browser), the browser supplies its own
-     * clientDataJSON; we still emit a valid JSON placeholder in `response.clientDataJSON`.
+     * [clientDataHash] is a verified browser's own client data hash (see [clientDataHashFor]); the
+     * response still carries a valid clientDataJSON. [userVerified]: the user proved it's them
+     * (fingerprint, screen lock or master password) for this request, which sets the UV flag.
      */
     fun createPasskey(
         options: CreatePasskeyOptions,
@@ -239,6 +255,7 @@ object WebAuthn {
         clientDataHash: ByteArray? = null,
         existingForRp: List<Passkey> = emptyList(),
         now: Long = System.currentTimeMillis(),
+        userVerified: Boolean = true,
     ): CreatedPasskey {
         if (options.excludeCredentialIds.isNotEmpty()) {
             val conflict = existingForRp.any { it.rpId.equals(options.rpId, ignoreCase = true) && it.credentialId in options.excludeCredentialIds }
@@ -253,7 +270,7 @@ object WebAuthn {
         val spkiB64Url = Base64Url.encode(publicKey.encoded)
         val privateKeyPkcs8B64Url = Base64Url.encode(keyPair.private.encoded)
 
-        val authData = buildCreateAuthenticatorData(options.rpId, credId, cosePubKey)
+        val authData = buildCreateAuthenticatorData(options.rpId, credId, cosePubKey, userVerified)
         val attestationObject = Cbor.encode(
             Cbor.mapOf(
                 CborValue.Text("fmt") to CborValue.Text("none"),
@@ -301,15 +318,20 @@ object WebAuthn {
         return CreatedPasskey(passkey, payload.toString())
     }
 
-    /** Signs a WebAuthn authentication challenge using [passkey] and returns the assertion JSON. */
+    /**
+     * Signs a WebAuthn authentication challenge using [passkey] and returns the assertion JSON.
+     * [clientDataHash]: a verified browser's own (see [clientDataHashFor]); [userVerified]: the user
+     * proved it's them for this request, which sets the UV flag.
+     */
     fun assertPasskey(
         passkey: Passkey,
         options: GetPasskeyOptions,
         origin: String,
         packageName: String? = null,
         clientDataHash: ByteArray? = null,
+        userVerified: Boolean = true,
     ): PasskeyAssertion {
-        val authData = buildGetAuthenticatorData(options.rpId, passkey.signCount)
+        val authData = buildGetAuthenticatorData(options.rpId, passkey.signCount, userVerified)
         val clientDataBytes = buildClientDataJson(
             type = "webauthn.get",
             challenge = options.challengeB64Url,
@@ -380,10 +402,10 @@ object WebAuthn {
         .sortedWith(compareByDescending<Pair<Item, Passkey>> { it.second.lastUsed }.thenByDescending { it.second.created })
         .toList()
 
-    internal fun buildCreateAuthenticatorData(rpId: String, credId: ByteArray, cosePublicKey: ByteArray): ByteArray {
+    internal fun buildCreateAuthenticatorData(rpId: String, credId: ByteArray, cosePublicKey: ByteArray, userVerified: Boolean = true): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(PasskeyCrypto.sha256(rpId.toByteArray(Charsets.UTF_8)))
-        out.write(FLAGS_CREATE.toInt())
+        out.write(if (userVerified) FLAGS_CREATE else FLAGS_CREATE and FLAG_UV.inv())
         writeUInt32(out, 0L)
         out.write(PasskeyCrypto.AAGUID)
         out.write((credId.size ushr 8) and 0xFF)
@@ -393,10 +415,10 @@ object WebAuthn {
         return out.toByteArray()
     }
 
-    internal fun buildGetAuthenticatorData(rpId: String, signCount: Long): ByteArray {
+    internal fun buildGetAuthenticatorData(rpId: String, signCount: Long, userVerified: Boolean = true): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(PasskeyCrypto.sha256(rpId.toByteArray(Charsets.UTF_8)))
-        out.write(FLAGS_GET.toInt())
+        out.write(if (userVerified) FLAGS_GET else FLAGS_GET and FLAG_UV.inv())
         writeUInt32(out, signCount.coerceAtLeast(0L))
         return out.toByteArray()
     }

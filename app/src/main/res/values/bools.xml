@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android's own backup is off on Android 8.x: it can't require end-to-end encryption there
+         (requireFlags needs Android 9), so the vault would go to an ordinary cloud backup.
+         values-v28 turns it on from Android 9, encrypted backups and phone-to-phone transfers only. -->
+    <bool name="allow_system_backup">false</bool>
+</resources>

@@ -27,14 +27,14 @@
         </intent>
     </queries>
 
-    <!-- Android's own backup: the vault file (encrypted with the master password) and the settings,
-         to the Google cloud only when that backup is end-to-end encrypted with the screen lock, and
-         in phone-to-phone transfers. Fingerprint unlock and the backup file's settings never go:
+    <!-- Android's own backup (Android 9+ only, see bools.xml): the vault file (encrypted with the master
+         password) and the settings, to the Google cloud only when that backup is end-to-end encrypted
+         with the screen lock, and in phone-to-phone transfers. Fingerprint unlock and the backup file's settings never go:
          they're tied to this phone. CredentialDependency is ignored because PassManager is an
          offline Android 14+ Credential Provider and deliberately has no Play Services dependency. -->
     <application
         android:name=".PassManagerApp"
-        android:allowBackup="true"
+        android:allowBackup="@bool/allow_system_backup"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:fullBackupContent="@xml/backup_rules"

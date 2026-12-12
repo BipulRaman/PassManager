@@ -7,10 +7,10 @@ import `in`.bipul.passman.vault.LoginKind
 /**
  * Where autofill was asked to fill: a website ([webDomain]) or else an app ([packageName]).
  *
- * Any app can claim to show any website, so a website is only trusted from known browsers: from
- * other apps showing web pages ([browser] without [webDomain]) logins can be picked by hand, but are
- * never offered on their own, nor tied to the app. [siteHint] is the site such an app said it shows,
- * only ever used to suggest a name.
+ * Any app can claim to show any website, so a website is only trusted from browsers verified by their
+ * signing key ([TrustedBrowsers]): from other apps showing web pages ([browser] without [webDomain])
+ * logins can be picked by hand, but are never offered on their own, nor tied to the app. [siteHint] is
+ * the site such an app said it shows, only ever used to suggest a name.
  */
 data class FillTarget(val packageName: String, val webDomain: String?, val browser: Boolean, val siteHint: String? = webDomain) {
     /** How it's stored in a login, and in the never-save list. */
@@ -21,11 +21,12 @@ data class FillTarget(val packageName: String, val webDomain: String?, val brows
     }
 
     companion object {
-        fun of(packageName: String, reportedDomain: String?): FillTarget {
-            val knownBrowser = packageName in Browsers.PACKAGES
+        /** [verifiedBrowser]: [packageName] is a browser signed with its real release key ([TrustedBrowsers]). */
+        fun of(packageName: String, reportedDomain: String?, verifiedBrowser: Boolean): FillTarget {
+            val knownBrowser = verifiedBrowser || packageName in Browsers.PACKAGES
             return FillTarget(
                 packageName = packageName,
-                webDomain = reportedDomain?.takeIf { knownBrowser },
+                webDomain = reportedDomain?.takeIf { verifiedBrowser },
                 browser = knownBrowser || reportedDomain != null,
                 siteHint = reportedDomain,
             )

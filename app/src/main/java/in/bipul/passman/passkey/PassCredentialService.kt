@@ -56,9 +56,12 @@ class PassCredentialService : CredentialProviderService() {
         callback: OutcomeReceiver<BeginGetCredentialResponse, GetCredentialException>,
     ) {
         val callingAppInfo = request.callingAppInfo
+        val app = callingAppInfo?.packageName.orEmpty()
+        val keyOptions = request.beginGetCredentialOptions.filterIsInstance<BeginGetPublicKeyCredentialOption>()
         val caller = try {
             callingAppInfo?.let { PrivilegedApps.resolveCaller(this, it) }
         } catch (e: PasskeyError.SecurityError) {
+            PasskeyDiagnostics.recordWithout(keyOptions, app, "", PasskeyVerdict.CALLER_NOT_VERIFIED)
             callback.onError(GetCredentialUnknownException(e.message))
             return
         }
@@ -66,6 +69,7 @@ class PassCredentialService : CredentialProviderService() {
         val state = ensureVaultReady()
         when (state) {
             VaultState.Locked -> {
+                PasskeyDiagnostics.recordWithout(keyOptions, app, caller?.origin.orEmpty(), PasskeyVerdict.LOCKED)
                 val unlockAction = AuthenticationAction(
                     title = getString(R.string.credential_unlock_title),
                     pendingIntent = CredentialEntries.mutablePendingIntent(this, CredentialActivity.unlockGetIntent(this)),
@@ -76,7 +80,10 @@ class PassCredentialService : CredentialProviderService() {
                 val response = CredentialEntries.buildGetResponse(this, state, request, caller)
                 callback.onResult(response)
             }
-            else -> callback.onResult(BeginGetCredentialResponse())
+            else -> {
+                PasskeyDiagnostics.recordWithout(keyOptions, app, caller?.origin.orEmpty(), PasskeyVerdict.NO_VAULT)
+                callback.onResult(BeginGetCredentialResponse())
+            }
         }
     }
 
@@ -185,17 +192,22 @@ internal object CredentialEntries {
         for (option in request.beginGetCredentialOptions) {
             when (option) {
                 is BeginGetPublicKeyCredentialOption -> {
+                    val app = request.callingAppInfo?.packageName.orEmpty()
+                    val origin = caller?.origin.orEmpty()
                     val parsed = try {
                         WebAuthn.parseGetOptions(option.requestJson)
                     } catch (_: PasskeyError) {
+                        PasskeyDiagnostics.recordWithout(listOf(option), app, origin, PasskeyVerdict.UNREADABLE_REQUEST)
                         continue
                     }
                     if (caller != null && caller.isPrivilegedBrowser &&
                         !WebAuthn.isValidRpIdForOrigin(parsed.rpId, caller.origin, PublicSuffixes.get(context))
                     ) {
+                        PasskeyDiagnostics.record(context, state.active, app, origin, parsed.rpId, parsed.allowCredentialIds, 0, PasskeyVerdict.SITE_NOT_ALLOWED)
                         continue
                     }
                     val matches = WebAuthn.findMatchingPasskeys(state.active, parsed.rpId, parsed.allowCredentialIds)
+                    PasskeyDiagnostics.record(context, state.active, app, origin, parsed.rpId, parsed.allowCredentialIds, matches.size)
                     for ((item, passkey) in matches) {
                         val username = passkey.userName.ifBlank { passkey.userDisplayName.ifBlank { item.login.username.ifBlank { item.name } } }
                         val displayName = passkey.userDisplayName.takeIf { it.isNotBlank() && it != username }

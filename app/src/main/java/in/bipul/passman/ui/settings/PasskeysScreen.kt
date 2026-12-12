@@ -1,8 +1,12 @@
 package `in`.bipul.passman.ui.settings
 
+import android.content.Context
+import android.content.pm.PackageManager
+import android.text.format.DateUtils
 import android.text.format.DateFormat
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,12 +43,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import `in`.bipul.passman.R
 import `in`.bipul.passman.exchange.CredentialExchange
 import `in`.bipul.passman.formats.ImportSource
+import `in`.bipul.passman.passkey.PasskeyDiagnostics
+import `in`.bipul.passman.passkey.PasskeyVerdict
 import `in`.bipul.passman.ui.LocalAppState
 import `in`.bipul.passman.ui.Screen
 import `in`.bipul.passman.ui.components.BackTopBar
@@ -51,6 +59,7 @@ import `in`.bipul.passman.ui.components.PassIcon
 import `in`.bipul.passman.ui.components.SearchPill
 import `in`.bipul.passman.ui.components.SectionTitle
 import `in`.bipul.passman.ui.components.Tile
+import `in`.bipul.passman.ui.theme.Depth
 import `in`.bipul.passman.ui.transfer.Transfer
 import `in`.bipul.passman.ui.transfer.TransferDialogs
 import `in`.bipul.passman.ui.transfer.rememberTransfer
@@ -230,6 +239,7 @@ fun PasskeysScreen(state: VaultState.Open) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 32.dp)) {
                 if (query.isBlank()) {
                     item(key = "provider") { ProviderCard(status) }
+                    item(key = "check") { PasskeyCheckCard() }
                     item(key = "move-title") { SectionTitle(stringResource(R.string.exchange_section)) }
                     item(key = "move") {
                         Group {
@@ -271,6 +281,77 @@ fun PasskeysScreen(state: VaultState.Open) {
     }
     TransferDialogs(transfer)
     ExchangeDialogs(exchange)
+}
+
+/**
+ * The last passkey sign-in PassManager was asked about, and in plain words why it did or didn't offer
+ * a passkey: locked, no passkey for the site, a passkey the site doesn't know for that account, a page
+ * not allowed to use the site's passkeys, or an app that couldn't be verified. Without a record, Android
+ * didn't ask PassManager at all.
+ */
+@Composable
+private fun PasskeyCheckCard() {
+    val context = LocalContext.current
+    val check by PasskeyDiagnostics.checks.collectAsState()
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PassIcon(R.drawable.ic_info, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(10.dp))
+                Text(stringResource(R.string.pk_check_title), style = MaterialTheme.typography.titleMedium)
+            }
+            val c = check
+            if (c == null) {
+                Text(stringResource(R.string.pk_check_none), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                return@Column
+            }
+            val appName = remember(c.app) { appLabel(context, c.app) }
+            val site = c.rpId.ifBlank { stringResource(R.string.pk_check_unknown_site) }
+            Text(
+                stringResource(R.string.pk_check_header, site, appName, DateUtils.getRelativeTimeSpanString(c.at, System.currentTimeMillis(), DateUtils.SECOND_IN_MILLIS).toString()),
+                style = MaterialTheme.typography.labelLarge,
+            )
+            val ok = c.verdict == PasskeyVerdict.OFFERED
+            Text(
+                when (c.verdict) {
+                    PasskeyVerdict.OFFERED -> pluralStringResource(R.plurals.pk_check_offered, c.offered, c.offered)
+                    PasskeyVerdict.LOCKED -> stringResource(R.string.pk_check_locked)
+                    PasskeyVerdict.NO_PASSKEY_FOR_SITE -> stringResource(R.string.pk_check_no_passkey, site)
+                    PasskeyVerdict.NOT_FOR_THIS_ACCOUNT -> pluralStringResource(R.plurals.pk_check_not_registered, c.requested, site, c.requested)
+                    PasskeyVerdict.SITE_NOT_ALLOWED -> stringResource(R.string.pk_check_site_not_allowed, c.origin, site)
+                    PasskeyVerdict.CALLER_NOT_VERIFIED -> stringResource(R.string.pk_check_not_verified, appName)
+                    PasskeyVerdict.UNREADABLE_REQUEST -> stringResource(R.string.pk_check_unreadable)
+                    PasskeyVerdict.NO_VAULT -> stringResource(R.string.credential_no_vault)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (ok) Depth.Success else MaterialTheme.colorScheme.onSurface,
+            )
+            if (c.verdict == PasskeyVerdict.NOT_FOR_THIS_ACCOUNT && c.accounts.isNotEmpty()) {
+                Text(stringResource(R.string.pk_check_accounts, c.accounts.joinToString(", ")), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (c.similar.isNotEmpty() && !ok) {
+                Text(stringResource(R.string.pk_check_similar, c.similar.joinToString(", "), site), style = MaterialTheme.typography.bodyMedium)
+            }
+            if (c.verdict == PasskeyVerdict.NOT_FOR_THIS_ACCOUNT || c.verdict == PasskeyVerdict.NO_PASSKEY_FOR_SITE) {
+                Text(stringResource(R.string.pk_check_fix_create, site), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** An app's name as the launcher shows it ("Chrome"), or its package name. */
+private fun appLabel(context: Context, packageName: String): String {
+    if (packageName.isBlank()) return "?"
+    val pm = context.packageManager
+    return try {
+        pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+    } catch (e: PackageManager.NameNotFoundException) {
+        packageName
+    }
 }
 
 @Composable

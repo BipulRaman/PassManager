@@ -6,12 +6,14 @@ import android.os.Build
 import `in`.bipul.passman.backup.AutoBackup
 import `in`.bipul.passman.data.Settings
 import `in`.bipul.passman.exchange.CredentialExchange
+import `in`.bipul.passman.passkey.PasskeyDiagnostics
 import `in`.bipul.passman.security.AutoLock
 import `in`.bipul.passman.security.BiometricUnlock
 import `in`.bipul.passman.security.PasswordReminder
 import `in`.bipul.passman.security.SecureClipboard
 import `in`.bipul.passman.vault.Vault
 import `in`.bipul.passman.vault.VaultLockedException
+import `in`.bipul.passman.vault.VaultState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,6 +46,14 @@ class PassManagerApp : Application() {
         registerActivityLifecycleCallbacks(autoLock)
         scope.launch { vault.load() }
         backup.start()
+        // The passkey sign-in check keeps nothing from the vault (account names, sites) once it locks.
+        scope.launch {
+            var wasOpen = false
+            vault.states.collect { s ->
+                if (wasOpen && s !is VaultState.Open) PasskeyDiagnostics.forgetVaultDetails()
+                wasOpen = s is VaultState.Open
+            }
+        }
         // An offer to let other apps copy the vault ends after a while (see Passkeys → Copy to another app).
         scope.launch { CredentialExchange.withdrawIfExpired(this@PassManagerApp) }
     }

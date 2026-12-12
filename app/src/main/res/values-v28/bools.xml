@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 9+: Android's own backup may include the (master-password encrypted) vault, but only
+         end-to-end encrypted with the screen lock, or in phone-to-phone transfers (see backup_rules). -->
+    <bool name="allow_system_backup">true</bool>
+</resources>

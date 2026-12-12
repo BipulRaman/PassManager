@@ -284,6 +284,23 @@
     <string name="passkeys_provider_title">PassManager as your passkey provider</string>
     <string name="passkeys_provider_off">Off: websites and apps can\'t save or use passkeys in PassManager yet</string>
     <string name="passkeys_turn_on">Turn on</string>
+    <string name="pk_check_title">Passkey sign-in check</string>
+    <string name="pk_check_none">PassManager hasn\'t been asked for a passkey since it started. Try the sign-in again, then come back here. If the site\'s passkey prompt shows only "Use a different device" and this still says nothing, Android didn\'t ask PassManager: check that it\'s turned on above.</string>
+    <string name="pk_check_unknown_site">a site</string>
+    <string name="pk_check_header">%1$s · asked by %2$s · %3$s</string>
+    <string name="pk_check_locked">PassManager was locked, so it could only offer "Unlock PassManager", which the sign-in sheet keeps under its sign-in options. Unlock PassManager first (or choose Unlock PassManager there), then sign in again.</string>
+    <string name="pk_check_no_passkey">PassManager has no passkey for %1$s.</string>
+    <string name="pk_check_site_not_allowed">The page (%1$s) isn\'t allowed to use passkeys for %2$s, so PassManager didn\'t offer any.</string>
+    <string name="pk_check_not_verified">The app asking (%1$s) couldn\'t be verified as a trusted browser, so PassManager didn\'t answer.</string>
+    <string name="pk_check_unreadable">The request couldn\'t be read, so PassManager didn\'t offer a passkey.</string>
+    <string name="pk_check_accounts">PassManager\'s passkey for this site is for: %1$s.</string>
+    <string name="pk_check_similar">PassManager has passkeys saved under %1$s, a different name than %2$s, so they can\'t be used here.</string>
+    <string name="pk_check_fix_create">To use PassManager here: sign in another way, open the account\'s security settings on %1$s, and create a new passkey there, choosing PassManager when Android asks where to save it.</string>
+    <string name="passkey_verify_title">Confirm it\'s you</string>
+    <string name="passkey_verify_use">To sign in to %1$s with your passkey</string>
+    <string name="passkey_verify_create">To save a passkey for %1$s</string>
+    <string name="passkey_verify_password">This phone has no fingerprint or screen lock, so enter your master password.</string>
+    <string name="passkey_verify_continue">Continue</string>
     <string name="passkeys_list_title">Your passkeys (%1$d)</string>
     <string name="passkeys_list_empty">No passkeys yet. Once PassManager is your passkey provider, create one on any website or app that offers passkeys, or copy yours from another app.</string>
 
@@ -385,8 +402,8 @@
     <string name="setting_screenshots_text">Off: screenshots, screen recording and the Recents preview show nothing of PassManager</string>
     <string name="change_password">Change master password</string>
     <string name="change_password_text">Choose a new password for your vault</string>
-    <string name="change_password_intro">Your vault stays as it is; from now on it opens with the new password.</string>
-    <string name="change_password_backup_note">Backups made before still open with the old password. The automatic backup is updated right away.</string>
+    <string name="change_password_intro">Your vault is encrypted again with a brand-new key, and from now on it opens with the new password.</string>
+    <string name="change_password_backup_note">Backups made before still open with the old password, but nothing saved from now on does. The automatic backup is updated right away; your other phone will ask for the new password.</string>
     <string name="current_password">Current master password</string>
     <string name="new_password">New master password</string>
     <string name="password_changed">Master password changed</string>
@@ -541,6 +558,17 @@
     <string name="sync_replaced_import">Import entries from it</string>
     <string name="sync_replaced_delete">Delete the copy</string>
     <string name="sync_replaced_unreadable">That copy can\'t be opened with this vault</string>
+    <string name="password_changed_fingerprint">Master password changed. Fingerprint unlock was turned off: turn it on again in Settings.</string>
+    <string name="sync_done_fingerprint">Synced, with the new master password. Fingerprint unlock was turned off: turn it on again in Settings.</string>
+    <string name="sync_key_adopt_given">From then on, this phone opens with it too. Fingerprint unlock is turned off, to turn on again.</string>
+    <string name="sync_new_password_title">Your master password changed on another phone</string>
+    <string name="sync_new_password_text">The backup file was saved with a new master password, so it only opens with that password. Enter it to see what changed; nothing is applied until you review it, and the file isn\'t written over.</string>
+    <string name="sync_new_password_open">Open and review</string>
+    <string name="alert_new_password_text">Enter the new master password to see the changes. The file isn\'t written over.</string>
+    <string name="sync_old_password_title">Changes saved with your previous master password</string>
+    <string name="sync_old_password_text">You changed the master password on this phone, but your other phone saved changes to the backup file before it knew. Enter your previous master password to review them: once synced, they\'re saved with your new password, and the file isn\'t written over until then.</string>
+    <string name="sync_old_password_field">Previous master password</string>
+    <string name="alert_old_password_text">Your other phone saved changes before your new master password. Enter the previous one to review them.</string>
     <string name="backup_tip">Pick a folder in Google Drive or OneDrive, so the backup is off the phone too. Their apps upload it; PassManager itself never goes online.</string>
 
     <!-- Import and export -->
@@ -713,6 +741,14 @@
     <plurals name="sync_count_deleted">
         <item quantity="one">%d deleted for good</item>
         <item quantity="other">%d deleted for good</item>
+    </plurals>
+    <plurals name="pk_check_offered">
+        <item quantity="one">PassManager offered %d passkey.</item>
+        <item quantity="other">PassManager offered %d passkeys.</item>
+    </plurals>
+    <plurals name="pk_check_not_registered">
+        <item quantity="one">%1$s asked only for the %2$d passkey registered to the account you\'re signing in to, and PassManager\'s passkey for this site isn\'t it: it belongs to another account, or was removed from this one.</item>
+        <item quantity="other">%1$s asked only for the %2$d passkeys registered to the account you\'re signing in to, and PassManager\'s passkey for this site isn\'t one of them: it belongs to another account, or was removed from this one.</item>
     </plurals>
     <plurals name="trash_days_left">
         <item quantity="one">gone for good in %d day</item>

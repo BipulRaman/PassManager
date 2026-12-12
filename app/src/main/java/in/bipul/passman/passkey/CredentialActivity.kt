@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.RequiresApi
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -40,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +90,7 @@ import `in`.bipul.passman.ui.components.PassIcon
 import `in`.bipul.passman.ui.components.PasswordField
 import `in`.bipul.passman.ui.components.Tile
 import `in`.bipul.passman.ui.lock.UnlockScreen
+import `in`.bipul.passman.ui.lock.confirmUser
 import `in`.bipul.passman.ui.theme.PassTheme
 import `in`.bipul.passman.ui.vault.appLabel
 import `in`.bipul.passman.vault.Item
@@ -95,6 +99,7 @@ import `in`.bipul.passman.vault.Login
 import `in`.bipul.passman.vault.Passkey
 import `in`.bipul.passman.vault.VaultLockedException
 import `in`.bipul.passman.vault.VaultState
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -189,7 +194,7 @@ class CredentialActivity : FragmentActivity() {
         renderWithVault(
             unlockTitle = R.string.credential_unlock_title,
             onNoVault = { failCreate(CreateCredentialUnknownException(getString(R.string.credential_no_vault))) },
-        ) { state, _ ->
+        ) { state, unlockedHere ->
             val existingForRp = remember(state.revision) {
                 WebAuthn.findMatchingPasskeys(state.active, options.rpId).map { it.second }
             }
@@ -206,7 +211,8 @@ class CredentialActivity : FragmentActivity() {
                     state = state,
                     options = options,
                     caller = caller,
-                    clientDataHash = pubKeyReq.clientDataHash,
+                    clientDataHash = WebAuthn.clientDataHashFor(caller, pubKeyReq.clientDataHash),
+                    unlockedHere = unlockedHere,
                     existingForRp = existingForRp,
                     onSuccess = { responseJson ->
                         val result = Intent()
@@ -249,7 +255,7 @@ class CredentialActivity : FragmentActivity() {
         renderWithVault(
             unlockTitle = R.string.credential_unlock_title,
             onNoVault = { failGet(NoCredentialException(getString(R.string.credential_no_vault))) },
-        ) { state, _ ->
+        ) { state, unlockedHere ->
             val item = remember(state.revision) { state.find(itemId)?.takeIf { !it.inTrash } }
             val passkey = remember(item) {
                 item?.login?.passkeys?.firstOrNull {
@@ -267,7 +273,8 @@ class CredentialActivity : FragmentActivity() {
                     passkey = passkey,
                     options = options,
                     caller = caller,
-                    clientDataHash = option.clientDataHash,
+                    clientDataHash = WebAuthn.clientDataHashFor(caller, option.clientDataHash),
+                    unlockedHere = unlockedHere,
                     onSuccess = { responseJson ->
                         val result = Intent()
                         PendingIntentHandler.setGetCredentialResponse(result, GetCredentialResponse(PublicKeyCredential(responseJson)))
@@ -470,6 +477,7 @@ private fun ConfirmCreatePasskey(
     options: CreatePasskeyOptions,
     caller: CallerOrigin,
     clientDataHash: ByteArray?,
+    unlockedHere: Boolean,
     existingForRp: List<Passkey>,
     onSuccess: (String) -> Unit,
     onError: (CreateCredentialException) -> Unit,
@@ -480,6 +488,8 @@ private fun ConfirmCreatePasskey(
     val scope = rememberCoroutineScope()
     var saving by remember { mutableStateOf(false) }
     val savedMsg = stringResource(R.string.passkey_saved)
+    val check = rememberUserCheck(stringResource(R.string.passkey_verify_create, options.rpId))
+    UserCheckDialog(check)
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -510,6 +520,14 @@ private fun ConfirmCreatePasskey(
             onClick = {
                 saving = true
                 scope.launch {
+                    val verified = when (check.run(unlockedHere, options.userVerification)) {
+                        UserCheck.Result.VERIFIED -> true
+                        UserCheck.Result.NOT_ASKED -> false
+                        UserCheck.Result.DECLINED -> {
+                            saving = false
+                            return@launch
+                        }
+                    }
                     try {
                         val created = WebAuthn.createPasskey(
                             options = options,
@@ -517,6 +535,7 @@ private fun ConfirmCreatePasskey(
                             packageName = caller.packageName,
                             clientDataHash = clientDataHash,
                             existingForRp = existingForRp,
+                            userVerified = verified,
                         )
                         // A passkey is always an entry of its own, never added to a password login.
                         val toSave = Item(
@@ -569,6 +588,7 @@ private fun ConfirmGetPasskey(
     options: GetPasskeyOptions,
     caller: CallerOrigin,
     clientDataHash: ByteArray?,
+    unlockedHere: Boolean,
     onSuccess: (String) -> Unit,
     onError: (GetCredentialException) -> Unit,
     onCancel: () -> Unit,
@@ -576,6 +596,8 @@ private fun ConfirmGetPasskey(
     val app = LocalContext.current.passApp
     val scope = rememberCoroutineScope()
     var signing by remember { mutableStateOf(false) }
+    val check = rememberUserCheck(stringResource(R.string.passkey_verify_use, passkey.rpId))
+    UserCheckDialog(check)
 
     Column(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -604,6 +626,14 @@ private fun ConfirmGetPasskey(
             onClick = {
                 signing = true
                 scope.launch {
+                    val verified = when (check.run(unlockedHere, options.userVerification)) {
+                        UserCheck.Result.VERIFIED -> true
+                        UserCheck.Result.NOT_ASKED -> false
+                        UserCheck.Result.DECLINED -> {
+                            signing = false
+                            return@launch
+                        }
+                    }
                     try {
                         val assertion = WebAuthn.assertPasskey(
                             passkey = passkey,
@@ -611,6 +641,7 @@ private fun ConfirmGetPasskey(
                             origin = caller.origin,
                             packageName = caller.packageName,
                             clientDataHash = clientDataHash,
+                            userVerified = verified,
                         )
                         // Record lastUsed (keep signCount at 0 for backup-capable synced passkeys).
                         val now = System.currentTimeMillis()
@@ -748,4 +779,81 @@ private fun ConfirmCreatePassword(
             Text(stringResource(R.string.not_now))
         }
     }
+}
+
+/**
+ * Proves the user is here before a passkey is used or saved, when the site asks for it (WebAuthn user
+ * verification) and the vault wasn't just unlocked for this very request: a fingerprint or the screen
+ * lock, or the master password on a phone with neither. Only then does PassManager tell the site the
+ * user was verified.
+ */
+@Stable
+private class UserCheck(private val activity: FragmentActivity?, private val title: String, private val subtitle: String) {
+    enum class Result { VERIFIED, NOT_ASKED, DECLINED }
+
+    /** Set while the master password is being asked for (the phone has no fingerprint or screen lock). */
+    var password by mutableStateOf<CompletableDeferred<Boolean>?>(null)
+
+    suspend fun run(unlockedHere: Boolean, userVerification: String): Result {
+        if (unlockedHere) return Result.VERIFIED
+        if (!WebAuthn.wantsUserVerification(userVerification)) return Result.NOT_ASKED
+        val viaLock = activity?.let { confirmUser(it, title, subtitle) }
+        val ok = viaLock ?: CompletableDeferred<Boolean>().also { password = it }.await().also { password = null }
+        return if (ok) Result.VERIFIED else Result.DECLINED
+    }
+}
+
+@Composable
+private fun rememberUserCheck(subtitle: String): UserCheck {
+    val activity = LocalActivity.current as? FragmentActivity
+    val title = stringResource(R.string.passkey_verify_title)
+    return remember(activity, subtitle) { UserCheck(activity, title, subtitle) }
+}
+
+@Composable
+private fun UserCheckDialog(check: UserCheck) {
+    val pending = check.password ?: return
+    val app = LocalContext.current.passApp
+    val scope = rememberCoroutineScope()
+    var value by remember(pending) { mutableStateOf("") }
+    var wrong by remember(pending) { mutableStateOf(false) }
+    var checking by remember(pending) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { if (!checking) pending.complete(false) },
+        title = { Text(stringResource(R.string.passkey_verify_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.passkey_verify_password))
+                PasswordField(
+                    value = value,
+                    onValueChange = {
+                        value = it
+                        wrong = false
+                    },
+                    label = stringResource(R.string.master_password),
+                    isError = wrong,
+                    supportingText = if (wrong) stringResource(R.string.wrong_password) else null,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = value.isNotEmpty() && !checking,
+                onClick = {
+                    checking = true
+                    scope.launch {
+                        val ok = app.vault.checkPassword(value)
+                        checking = false
+                        if (ok) {
+                            value = ""
+                            pending.complete(true)
+                        } else {
+                            wrong = true
+                        }
+                    }
+                },
+            ) { Text(stringResource(R.string.passkey_verify_continue)) }
+        },
+        dismissButton = { TextButton(onClick = { pending.complete(false) }, enabled = !checking) { Text(stringResource(R.string.cancel)) } },
+    )
 }

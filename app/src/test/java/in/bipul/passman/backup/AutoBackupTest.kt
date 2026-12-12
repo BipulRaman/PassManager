@@ -163,15 +163,24 @@ class AutoBackupTest {
             assertTrue(a.backUp())
             assertArrayEquals(settled, shared.readBytes())
 
-            // B changes the master password: A only takes it with the new password typed in.
+            // B changes the master password, which gives the vault a new key: A can't open the file until
+            // the new password is typed, and writes nothing over it meanwhile.
+            val keyBefore = vaultA.vaultKey()!!
             assertTrue(vaultB.changePassword("master-pass", "new-master"))
             assertTrue(b.backUp())
+            val rotated = shared.readBytes()
             assertFalse(a.backUp())
-            assertTrue(a.reviews.value!!.keyChanged)
-            assertEquals(SyncResult.WRONG_PASSWORD, a.applySync(emptyMap(), adoptKey = true, password = "guess"))
-            assertEquals(SyncResult.DONE, a.applySync(emptyMap(), adoptKey = true, password = "new-master"))
+            assertEquals(BackupProblem.NEW_PASSWORD, a.current.problem)
+            assertNull(a.reviews.value)
+            assertEquals(UnlockResult.WRONG_PASSWORD, a.openChanged("guess"))
+            assertEquals(UnlockResult.OK, a.openChanged("new-master"))
+            assertTrue(a.reviews.value!!.keyChanged && a.reviews.value!!.passwordGiven)
+            assertArrayEquals(rotated, shared.readBytes())
+            assertEquals(SyncResult.DONE, a.applySync(emptyMap(), adoptKey = true, password = null))
+            assertFalse(vaultA.vaultKey()!!.contentEquals(keyBefore))
             vaultA.lock()
             assertEquals(UnlockResult.WRONG_PASSWORD, vaultA.unlock("master-pass"))
+            assertEquals(UnlockResult.WRONG_PASSWORD, vaultA.unlockWithKey(keyBefore))
             assertEquals(UnlockResult.OK, vaultA.unlock("new-master"))
 
             // While locked, a file changed elsewhere is never written over.
@@ -192,10 +201,68 @@ class AutoBackupTest {
             assertArrayEquals(vaultA.fileBytes()!!, shared.readBytes())
             assertTrue(a.current.replacedAt > 0)
 
-            // Undo puts A back as it was before its last sync (before B's new master password).
-            assertEquals(UnlockResult.OK, a.undoLastSync(null))
+            // Undo puts A back as it was before its last sync (before B's new master password): that
+            // earlier vault had the old key, so it takes the old master password.
+            assertTrue(a.undoNeedsPassword())
+            assertEquals(UnlockResult.WRONG_PASSWORD, a.undoLastSync(null))
+            assertEquals(UnlockResult.OK, a.undoLastSync("master-pass"))
             vaultA.lock()
             assertEquals(UnlockResult.OK, vaultA.unlock("master-pass"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a master password changed here before syncing the other phone's changes keeps the new password`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val (uri, shared) = registerFile("own-change-backup.json")
+            fun phone(name: String, vault: Vault) = AutoBackup(
+                context,
+                vault,
+                context.getSharedPreferences("own-$name", Context.MODE_PRIVATE).also { it.edit().clear().commit() },
+                scope,
+                syncDir = temp.newFolder("own-$name"),
+            )
+            val vaultA = Vault(temp.newFolder(), fastKdf, io = Dispatchers.Unconfined, cpu = Dispatchers.Unconfined, device = "Phone A")
+            vaultA.create("old-pass")
+            val a = phone("a", vaultA)
+            assertTrue(a.turnOn(uri))
+            assertTrue(a.backUp())
+            val vaultB = Vault(temp.newFolder(), fastKdf, io = Dispatchers.Unconfined, cpu = Dispatchers.Unconfined, device = "Phone B")
+            assertEquals(UnlockResult.OK, vaultB.restoreBackup(shared.readBytes(), "old-pass"))
+            val b = phone("b", vaultB)
+            assertTrue(b.turnOn(uri))
+
+            // B saves a change; A changes its master password before it has seen it.
+            vaultB.save(Item(id = "from-b", type = ItemType.NOTE, name = "From B"))
+            assertTrue(b.backUp())
+            val fromB = shared.readBytes()
+            assertTrue(vaultA.changePassword("old-pass", "new-pass"))
+            assertFalse(a.backUp())
+            assertEquals(BackupProblem.OLD_PASSWORD, a.current.problem)
+            assertArrayEquals(fromB, shared.readBytes())
+
+            // The previous password opens B's changes; syncing keeps A's new password, never the old one.
+            assertEquals(UnlockResult.WRONG_PASSWORD, a.openChanged("new-pass"))
+            assertEquals(UnlockResult.OK, a.openChanged("old-pass"))
+            val review = a.reviews.value!!
+            assertFalse(review.keyChanged)
+            assertEquals(listOf("from-b"), review.analysis.incoming.map { it.id })
+            assertEquals(SyncResult.DONE, a.applySync(emptyMap(), adoptKey = true, password = null))
+            vaultA.lock()
+            assertEquals(UnlockResult.WRONG_PASSWORD, vaultA.unlock("old-pass"))
+            assertEquals(UnlockResult.OK, vaultA.unlock("new-pass"))
+            assertTrue(vaultA.contents!!.items.any { it.id == "from-b" })
+
+            // B then sees A's new password, and takes it once typed.
+            assertFalse(b.backUp())
+            assertEquals(BackupProblem.NEW_PASSWORD, b.current.problem)
+            assertEquals(UnlockResult.OK, b.openChanged("new-pass"))
+            assertEquals(SyncResult.DONE, b.applySync(emptyMap(), adoptKey = true, password = null))
+            vaultB.lock()
+            assertEquals(UnlockResult.OK, vaultB.unlock("new-pass"))
         } finally {
             scope.cancel()
         }

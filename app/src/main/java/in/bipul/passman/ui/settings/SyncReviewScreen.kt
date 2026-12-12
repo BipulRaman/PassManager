@@ -87,6 +87,8 @@ fun SyncReviewScreen() {
         when {
             current != null -> ChangesReview(current, padding)
             backup.problem == BackupProblem.DAMAGED -> DamagedFile(padding)
+            backup.problem == BackupProblem.NEW_PASSWORD -> NewPasswordFile(padding, previous = false)
+            backup.problem == BackupProblem.OLD_PASSWORD -> NewPasswordFile(padding, previous = true)
             backup.problem == BackupProblem.OTHER_VAULT -> JoinVault(padding)
             backup.problem == BackupProblem.NEWER_APP -> Explained(padding, R.drawable.ic_warning, R.string.sync_newer_title, R.string.sync_newer_text)
             backup.problem == BackupProblem.NOT_A_BACKUP -> Explained(padding, R.drawable.ic_warning, R.string.sync_not_backup_title, R.string.backup_problem_not_backup, chooseFile = true)
@@ -109,10 +111,11 @@ private fun ChangesReview(review: SyncReview, padding: PaddingValues) {
     var busy by remember { mutableStateOf(false) }
     var askKeep by remember { mutableStateOf(false) }
     val synced = stringResource(R.string.sync_done)
+    val syncedRedoFingerprint = stringResource(R.string.sync_done_fingerprint)
     val changedAgain = stringResource(R.string.sync_changed_again)
     val failed = stringResource(R.string.backup_failed)
     val replaced = stringResource(R.string.sync_replaced)
-    val needsPassword = review.keyChanged && adoptKey
+    val needsPassword = review.keyChanged && adoptKey && !review.passwordGiven
     val canSync = !busy && (!a.massRemoval || understood) && (!needsPassword || password.isNotEmpty())
     val incomingTitle = stringResource(R.string.sync_incoming_title, review.writer.ifBlank { stringResource(R.string.sync_other_phone) })
     val incomingText = stringResource(R.string.sync_incoming_text)
@@ -146,6 +149,7 @@ private fun ChangesReview(review: SyncReview, padding: PaddingValues) {
                 item(key = "key") {
                     KeyChoice(
                         writer = review.writer,
+                        askPassword = !review.passwordGiven,
                         adopt = adoptKey,
                         onAdopt = {
                             adoptKey = it
@@ -187,7 +191,13 @@ private fun ChangesReview(review: SyncReview, padding: PaddingValues) {
                         scope.launch {
                             when (app.app.backup.applySync(choices.toMap(), adoptKey, password.takeIf { needsPassword })) {
                                 SyncResult.DONE -> {
-                                    app.say(synced)
+                                    if (review.passwordGiven && adoptKey && app.app.biometric.enabled) {
+                                        // The vault has the other phone's new key: the fingerprint copy of the old one opens nothing.
+                                        app.app.biometric.disable()
+                                        app.say(syncedRedoFingerprint)
+                                    } else {
+                                        app.say(synced)
+                                    }
                                     app.nav.pop()
                                 }
                                 SyncResult.WRONG_PASSWORD -> wrongPassword = true
@@ -289,7 +299,7 @@ private fun Notice(@DrawableRes icon: Int, title: Int, text: String, danger: Boo
 }
 
 @Composable
-private fun KeyChoice(writer: String, adopt: Boolean, onAdopt: (Boolean) -> Unit, password: String, onPassword: (String) -> Unit, wrong: Boolean) {
+private fun KeyChoice(writer: String, askPassword: Boolean, adopt: Boolean, onAdopt: (Boolean) -> Unit, password: String, onPassword: (String) -> Unit, wrong: Boolean) {
     Card(shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -303,8 +313,8 @@ private fun KeyChoice(writer: String, adopt: Boolean, onAdopt: (Boolean) -> Unit
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
             )
-            Choice(adopt, stringResource(R.string.sync_key_adopt), stringResource(R.string.sync_key_adopt_text)) { onAdopt(true) }
-            if (adopt) {
+            Choice(adopt, stringResource(R.string.sync_key_adopt), stringResource(if (askPassword) R.string.sync_key_adopt_text else R.string.sync_key_adopt_given)) { onAdopt(true) }
+            if (adopt && askPassword) {
                 PasswordField(
                     value = password,
                     onValueChange = onPassword,
@@ -416,6 +426,71 @@ private fun versionText(item: Item?): String = when {
     item.inTrash -> stringResource(R.string.sync_version_trash, relative(item.updated))
     item.updated > 0 -> stringResource(R.string.sync_version_edited, relative(item.updated))
     else -> ""
+}
+
+/**
+ * The backup file is sealed with another master password: the other phone's new one, or (with
+ * [previous]) this phone's previous one, as the other phone saved changes before this phone's change.
+ * Opened with that password, its changes are reviewed like any others.
+ */
+@Composable
+private fun NewPasswordFile(padding: PaddingValues, previous: Boolean) {
+    val app = LocalAppState.current
+    val scope = rememberCoroutineScope()
+    var password by remember { mutableStateOf("") }
+    var wrong by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var askKeep by remember { mutableStateOf(false) }
+    val replaced = stringResource(R.string.sync_replaced)
+    val failed = stringResource(R.string.backup_failed)
+    Explained(
+        padding,
+        R.drawable.ic_lock_reset,
+        if (previous) R.string.sync_old_password_title else R.string.sync_new_password_title,
+        if (previous) R.string.sync_old_password_text else R.string.sync_new_password_text,
+    ) {
+        PasswordField(
+            value = password,
+            onValueChange = {
+                password = it
+                wrong = false
+            },
+            label = stringResource(if (previous) R.string.sync_old_password_field else R.string.sync_key_password),
+            isError = wrong,
+        )
+        if (wrong) Text(stringResource(R.string.sync_key_wrong), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        Button(
+            onClick = {
+                busy = true
+                scope.launch {
+                    if (app.app.backup.openChanged(password) == UnlockResult.WRONG_PASSWORD) wrong = true
+                    password = ""
+                    busy = false
+                }
+            },
+            enabled = password.isNotEmpty() && !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary) else Text(stringResource(R.string.sync_new_password_open))
+        }
+        OutlinedButton(onClick = { askKeep = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.sync_keep_this_phone)) }
+    }
+    if (askKeep) {
+        ConfirmDialog(
+            title = stringResource(R.string.sync_keep_this_phone),
+            text = stringResource(R.string.sync_keep_text),
+            confirm = stringResource(R.string.sync_keep_confirm),
+            danger = true,
+            onConfirm = {
+                askKeep = false
+                scope.launch {
+                    app.say(if (app.app.backup.keepThisPhone()) replaced else failed)
+                    app.nav.pop()
+                }
+            },
+            onDismiss = { askKeep = false },
+        )
+    }
 }
 
 @Composable
@@ -543,6 +618,8 @@ fun BackupAlert(modifier: Modifier = Modifier) {
         BackupProblem.DAMAGED -> stringResource(R.string.sync_damaged_title) to stringResource(R.string.alert_damaged_text)
         BackupProblem.OTHER_VAULT -> stringResource(R.string.sync_other_title) to stringResource(R.string.alert_other_text)
         BackupProblem.NEWER_APP -> stringResource(R.string.sync_newer_title) to stringResource(R.string.alert_newer_text)
+        BackupProblem.NEW_PASSWORD -> stringResource(R.string.sync_new_password_title) to stringResource(R.string.alert_new_password_text)
+        BackupProblem.OLD_PASSWORD -> stringResource(R.string.sync_old_password_title) to stringResource(R.string.alert_old_password_text)
         else -> return
     }
     val danger = backup.problem == BackupProblem.DAMAGED

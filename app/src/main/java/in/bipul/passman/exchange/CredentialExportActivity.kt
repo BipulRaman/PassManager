@@ -107,7 +107,7 @@ class CredentialExportActivity : FragmentActivity() {
         setContent {
             val prefs by app.settings.values.collectAsState()
             val state by app.vault.states.collectAsState()
-            var unlockedHere by remember { mutableStateOf(false) }
+            var unlockedWithPasswordHere by remember { mutableStateOf(false) }
             PassTheme(prefs) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     when (val s = state) {
@@ -115,13 +115,15 @@ class CredentialExportActivity : FragmentActivity() {
                             state = s,
                             destination = destination,
                             request = request,
-                            needPassword = !unlockedHere,
+                            // Handing the vault to another app always takes the master password: a
+                            // fingerprint unlock just now isn't enough.
+                            needPassword = !unlockedWithPasswordHere,
                             onCopy = { json -> respond(request, json) },
                             onCancel = { cancel() },
                         )
-                        VaultState.Locked -> UnlockScreen(title = stringResource(R.string.exchange_unlock_title, destination)) {
-                            unlockedHere = true
-                            app.unlocked(it)
+                        VaultState.Locked -> UnlockScreen(title = stringResource(R.string.exchange_unlock_title, destination)) { withPassword ->
+                            unlockedWithPasswordHere = withPassword
+                            app.unlocked(withPassword)
                         }
                         VaultState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                         else -> {

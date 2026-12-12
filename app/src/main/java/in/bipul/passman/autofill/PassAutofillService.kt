@@ -34,7 +34,7 @@ class PassAutofillService : AutofillService() {
             callback.onSuccess(null)
             return
         }
-        val target = FillTarget.of(packageName, form.all.firstNotNullOfOrNull { it.webDomain })
+        val target = FillTarget.of(packageName, form.all.firstNotNullOfOrNull { it.webDomain }, TrustedBrowsers.isTrusted(this, packageName))
         val app = passApp
         app.autoLock.lockIfDue()
         callback.onSuccess(Responses.fill(this, app, form, target))
@@ -56,7 +56,7 @@ class PassAutofillService : AutofillService() {
             return
         }
         val webDomain = forms.asReversed().firstNotNullOfOrNull { f -> f.all.firstNotNullOfOrNull { it.webDomain } }
-        val target = FillTarget.of(packageName, webDomain)
+        val target = FillTarget.of(packageName, webDomain, TrustedBrowsers.isTrusted(this, packageName))
         val intent = AutofillActivity.saveIntent(this, target, username, password)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             callback.onSuccess(pendingIntent(intent).intentSender)

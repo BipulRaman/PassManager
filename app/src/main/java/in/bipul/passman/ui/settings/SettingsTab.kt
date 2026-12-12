@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -43,6 +42,7 @@ import `in`.bipul.passman.ui.components.ConfirmDialog
 import `in`.bipul.passman.ui.components.MasterPasswordDialog
 import `in`.bipul.passman.ui.components.PassIcon
 import `in`.bipul.passman.ui.components.SectionTitle
+import `in`.bipul.passman.ui.components.TabHeader
 import `in`.bipul.passman.ui.transfer.Transfer
 import `in`.bipul.passman.vault.VaultState
 import java.text.DateFormat
@@ -59,133 +59,130 @@ fun SettingsTab(state: VaultState.Open, prefs: Preferences, transfer: Transfer) 
     val biometric = rememberBiometricSetup()
     val backup by app.app.backup.states.collectAsState()
     var dialog by remember { mutableStateOf<SettingsDialog?>(null) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        Text(
-            stringResource(R.string.tab_settings),
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.statusBarsPadding().padding(start = 20.dp, top = 20.dp, bottom = 4.dp),
-        )
+    Column(Modifier.fillMaxSize()) {
+        TabHeader(stringResource(R.string.tab_settings))
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            // Deleted items first: the place people look for when something went missing.
+            Group(Modifier.padding(top = 8.dp)) {
+                Setting(R.drawable.ic_delete, stringResource(R.string.trash), pluralStringResource(R.plurals.trash_count, state.trash.size, state.trash.size)) { app.nav.push(Screen.Trash) }
+            }
 
-        // Deleted items first: the place people look for when something went missing.
-        Group(Modifier.padding(top = 12.dp)) {
-            Setting(R.drawable.ic_delete, stringResource(R.string.trash), pluralStringResource(R.plurals.trash_count, state.trash.size, state.trash.size)) { app.nav.push(Screen.Trash) }
-        }
-
-        // Unlocking and locking the vault.
-        SectionTitle(stringResource(R.string.settings_security))
-        Group {
-            Setting(
-                icon = R.drawable.ic_fingerprint,
-                title = stringResource(R.string.setting_biometric),
-                subtitle = stringResource(
-                    when (biometric.availability) {
-                        BiometricUnlock.Availability.READY -> R.string.setting_biometric_text
-                        BiometricUnlock.Availability.NOT_ENROLLED -> R.string.setting_biometric_none
-                        BiometricUnlock.Availability.UNAVAILABLE -> R.string.setting_biometric_unavailable
-                    },
-                ),
-                enabled = biometric.availability == BiometricUnlock.Availability.READY || biometric.enabled,
-                checked = biometric.enabled,
-                onClick = { if (biometric.enabled) biometric.turnOff() else biometric.turnOn() },
-            )
-            Setting(R.drawable.ic_timer, stringResource(R.string.setting_auto_lock), autoLockLabel(prefs.autoLock)) { dialog = SettingsDialog.AUTO_LOCK }
-            Setting(R.drawable.ic_lock_reset, stringResource(R.string.change_password), stringResource(R.string.change_password_text)) { app.nav.push(Screen.ChangePassword) }
-            Setting(R.drawable.ic_lock, stringResource(R.string.lock_now), null) { app.vault.lock() }
-        }
-
-        // What other apps and people can see of PassManager.
-        SectionTitle(stringResource(R.string.settings_privacy))
-        Group {
-            Setting(R.drawable.ic_copy, stringResource(R.string.setting_clipboard), clipboardLabel(prefs.clipboardClear)) { dialog = SettingsDialog.CLIPBOARD }
-            Setting(
-                icon = R.drawable.ic_visibility_off,
-                title = stringResource(R.string.setting_screenshots),
-                subtitle = stringResource(R.string.setting_screenshots_text),
-                checked = prefs.allowScreenshots,
-                onClick = { app.settings.update { it.copy(allowScreenshots = !it.allowScreenshots) } },
-            )
-        }
-
-        // Signing in elsewhere: filling passwords, saving new ones, passkeys.
-        SectionTitle(stringResource(R.string.settings_autofill_passkeys))
-        Group {
-            Setting(
-                icon = R.drawable.ic_keyboard,
-                title = stringResource(R.string.setting_autofill),
-                subtitle = stringResource(
-                    when {
-                        !autofill.supported -> R.string.setting_autofill_unsupported
-                        autofill.enabled -> R.string.setting_autofill_on
-                        else -> R.string.setting_autofill_off
-                    },
-                ),
-                enabled = autofill.supported,
-                onClick = autofill.turnOn,
-            )
-            Setting(
-                icon = R.drawable.ic_add,
-                title = stringResource(R.string.setting_offer_save),
-                subtitle = stringResource(R.string.setting_offer_save_text),
-                checked = prefs.offerToSave,
-                onClick = { app.settings.update { it.copy(offerToSave = !it.offerToSave) } },
-            )
-            Setting(
-                icon = R.drawable.ic_passkey,
-                title = stringResource(R.string.setting_passkeys),
-                subtitle = stringResource(
-                    when {
-                        !passkeys.supported -> R.string.setting_passkeys_unsupported
-                        passkeys.enabled -> R.string.setting_passkeys_on
-                        else -> R.string.setting_passkeys_off
-                    },
-                ),
-                onClick = { app.nav.push(Screen.Passkeys) },
-            )
-        }
-        Text(
-            stringResource(R.string.setting_autofill_chrome),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-        )
-
-        // Keeping the vault safe from loss: the backup file.
-        SectionTitle(stringResource(R.string.settings_backup))
-        Group {
-            Setting(R.drawable.ic_backup, stringResource(R.string.backup_title), backupSummary(backup)) { app.nav.push(Screen.Backup) }
-        }
-
-        // Moving data in and out: files, and other password managers on this phone.
-        SectionTitle(stringResource(R.string.settings_transfer))
-        Group {
-            Setting(R.drawable.ic_download, stringResource(R.string.settings_import_file), stringResource(R.string.import_text)) { transfer.import() }
-            Setting(R.drawable.ic_smartphone, stringResource(R.string.exchange_copy_from), stringResource(R.string.exchange_copy_from_text)) { exchange.copyFrom() }
-            Setting(R.drawable.ic_upload, stringResource(R.string.settings_export_file), stringResource(R.string.export_text)) { transfer.export() }
-            Setting(R.drawable.ic_apps, stringResource(R.string.exchange_copy_to), stringResource(R.string.exchange_copy_to_text)) { exchange.copyTo() }
-        }
-
-        SectionTitle(stringResource(R.string.settings_appearance))
-        Group {
-            Setting(R.drawable.ic_palette, stringResource(R.string.setting_theme), themeLabel(prefs.theme)) { dialog = SettingsDialog.THEME }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Unlocking and locking the vault.
+            SectionTitle(stringResource(R.string.settings_security))
+            Group {
                 Setting(
-                    icon = R.drawable.ic_tune,
-                    title = stringResource(R.string.setting_dynamic),
-                    subtitle = stringResource(R.string.setting_dynamic_text),
-                    checked = prefs.dynamicColor,
-                    onClick = { app.settings.update { it.copy(dynamicColor = !it.dynamicColor) } },
+                    icon = R.drawable.ic_fingerprint,
+                    title = stringResource(R.string.setting_biometric),
+                    subtitle = stringResource(
+                        when (biometric.availability) {
+                            BiometricUnlock.Availability.READY -> R.string.setting_biometric_text
+                            BiometricUnlock.Availability.NOT_ENROLLED -> R.string.setting_biometric_none
+                            BiometricUnlock.Availability.UNAVAILABLE -> R.string.setting_biometric_unavailable
+                        },
+                    ),
+                    enabled = biometric.availability == BiometricUnlock.Availability.READY || biometric.enabled,
+                    checked = biometric.enabled,
+                    onClick = { if (biometric.enabled) biometric.turnOff() else biometric.turnOn() },
+                )
+                Setting(R.drawable.ic_timer, stringResource(R.string.setting_auto_lock), autoLockLabel(prefs.autoLock)) { dialog = SettingsDialog.AUTO_LOCK }
+                Setting(R.drawable.ic_lock_reset, stringResource(R.string.change_password), stringResource(R.string.change_password_text)) { app.nav.push(Screen.ChangePassword) }
+                Setting(R.drawable.ic_lock, stringResource(R.string.lock_now), null) { app.vault.lock() }
+            }
+
+            // What other apps and people can see of PassManager.
+            SectionTitle(stringResource(R.string.settings_privacy))
+            Group {
+                Setting(R.drawable.ic_copy, stringResource(R.string.setting_clipboard), clipboardLabel(prefs.clipboardClear)) { dialog = SettingsDialog.CLIPBOARD }
+                Setting(
+                    icon = R.drawable.ic_visibility_off,
+                    title = stringResource(R.string.setting_screenshots),
+                    subtitle = stringResource(R.string.setting_screenshots_text),
+                    checked = prefs.allowScreenshots,
+                    onClick = { app.settings.update { it.copy(allowScreenshots = !it.allowScreenshots) } },
                 )
             }
-        }
 
-        SectionTitle(stringResource(R.string.settings_about))
-        Group {
-            Setting(R.drawable.ic_info, stringResource(R.string.about_title), stringResource(R.string.version, BuildConfig.VERSION_NAME)) { app.nav.push(Screen.About) }
-        }
+            // Signing in elsewhere: filling passwords, saving new ones, passkeys.
+            SectionTitle(stringResource(R.string.settings_autofill_passkeys))
+            Group {
+                Setting(
+                    icon = R.drawable.ic_keyboard,
+                    title = stringResource(R.string.setting_autofill),
+                    subtitle = stringResource(
+                        when {
+                            !autofill.supported -> R.string.setting_autofill_unsupported
+                            autofill.enabled -> R.string.setting_autofill_on
+                            else -> R.string.setting_autofill_off
+                        },
+                    ),
+                    enabled = autofill.supported,
+                    onClick = autofill.turnOn,
+                )
+                Setting(
+                    icon = R.drawable.ic_add,
+                    title = stringResource(R.string.setting_offer_save),
+                    subtitle = stringResource(R.string.setting_offer_save_text),
+                    checked = prefs.offerToSave,
+                    onClick = { app.settings.update { it.copy(offerToSave = !it.offerToSave) } },
+                )
+                Setting(
+                    icon = R.drawable.ic_passkey,
+                    title = stringResource(R.string.setting_passkeys),
+                    subtitle = stringResource(
+                        when {
+                            !passkeys.supported -> R.string.setting_passkeys_unsupported
+                            passkeys.enabled -> R.string.setting_passkeys_on
+                            else -> R.string.setting_passkeys_off
+                        },
+                    ),
+                    onClick = { app.nav.push(Screen.Passkeys) },
+                )
+            }
+            Text(
+                stringResource(R.string.setting_autofill_chrome),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+            )
 
-        SectionTitle(stringResource(R.string.settings_danger))
-        Group {
-            Setting(R.drawable.ic_delete_forever, stringResource(R.string.delete_vault), stringResource(R.string.delete_vault_text), danger = true) { dialog = SettingsDialog.DELETE }
+            // Keeping the vault safe from loss: the backup file.
+            SectionTitle(stringResource(R.string.settings_backup))
+            Group {
+                Setting(R.drawable.ic_backup, stringResource(R.string.backup_title), backupSummary(backup)) { app.nav.push(Screen.Backup) }
+            }
+
+            // Moving data in and out: files, and other password managers on this phone.
+            SectionTitle(stringResource(R.string.settings_transfer))
+            Group {
+                Setting(R.drawable.ic_download, stringResource(R.string.settings_import_file), stringResource(R.string.import_text)) { transfer.import() }
+                Setting(R.drawable.ic_smartphone, stringResource(R.string.exchange_copy_from), stringResource(R.string.exchange_copy_from_text)) { exchange.copyFrom() }
+                Setting(R.drawable.ic_upload, stringResource(R.string.settings_export_file), stringResource(R.string.export_text)) { transfer.export() }
+                Setting(R.drawable.ic_apps, stringResource(R.string.exchange_copy_to), stringResource(R.string.exchange_copy_to_text)) { exchange.copyTo() }
+            }
+
+            SectionTitle(stringResource(R.string.settings_appearance))
+            Group {
+                Setting(R.drawable.ic_palette, stringResource(R.string.setting_theme), themeLabel(prefs.theme)) { dialog = SettingsDialog.THEME }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Setting(
+                        icon = R.drawable.ic_tune,
+                        title = stringResource(R.string.setting_dynamic),
+                        subtitle = stringResource(R.string.setting_dynamic_text),
+                        checked = prefs.dynamicColor,
+                        onClick = { app.settings.update { it.copy(dynamicColor = !it.dynamicColor) } },
+                    )
+                }
+            }
+
+            SectionTitle(stringResource(R.string.settings_about))
+            Group {
+                Setting(R.drawable.ic_info, stringResource(R.string.about_title), stringResource(R.string.version, BuildConfig.VERSION_NAME)) { app.nav.push(Screen.About) }
+            }
+
+            SectionTitle(stringResource(R.string.settings_danger))
+            Group {
+                Setting(R.drawable.ic_delete_forever, stringResource(R.string.delete_vault), stringResource(R.string.delete_vault_text), danger = true) { dialog = SettingsDialog.DELETE }
+            }
         }
     }
 
@@ -320,6 +317,8 @@ fun backupSummary(b: BackupState): String = when {
     b.problem == BackupProblem.DAMAGED -> stringResource(R.string.sync_damaged_title)
     b.problem == BackupProblem.OTHER_VAULT -> stringResource(R.string.sync_other_title)
     b.problem == BackupProblem.NEWER_APP -> stringResource(R.string.sync_newer_title)
+    b.problem == BackupProblem.NEW_PASSWORD -> stringResource(R.string.sync_new_password_title)
+    b.problem == BackupProblem.OLD_PASSWORD -> stringResource(R.string.sync_old_password_title)
     b.problem != null -> stringResource(R.string.backup_problem_short)
     b.lastSaved > 0 -> stringResource(R.string.backup_last, DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(b.lastSaved)))
     else -> stringResource(R.string.backup_waiting)

@@ -69,20 +69,25 @@ class AutofillTest {
         val trashed = Item(id = "trash", type = ItemType.LOGIN, name = "Old", login = Login("u", "p", listOf("https://accounts.example.com")), deleted = 1L)
         val all = listOf(sub, exact, app, otherSite, trashed)
 
-        // Known browser: trusts webDomain, ranks exact host before sibling subdomain
-        val chrome = FillTarget.of("com.android.chrome", "accounts.example.com")
+        // Browser verified by its signing key: trusts webDomain, ranks exact host before sibling subdomain
+        val chrome = FillTarget.of("com.android.chrome", "accounts.example.com", verifiedBrowser = true)
         assertEquals("accounts.example.com", chrome.webDomain)
         assertEquals(listOf("exact", "sub"), matcher.matches(all, chrome).map { it.id })
 
         // Untrusted app claiming a webDomain: must NOT match web logins OR app logins automatically
-        val spoofed = FillTarget.of("com.evil.app", "accounts.example.com")
+        val spoofed = FillTarget.of("com.evil.app", "accounts.example.com", verifiedBrowser = false)
         assertNull(spoofed.webDomain)
         assertTrue(spoofed.browser)
         assertNull(spoofed.uri)
         assertEquals(emptyList<Item>(), matcher.matches(all, spoofed))
 
+        // An app named like a browser but not signed with its key is just as untrusted
+        val fakeChrome = FillTarget.of("com.android.chrome", "accounts.example.com", verifiedBrowser = false)
+        assertNull(fakeChrome.webDomain)
+        assertEquals(emptyList<Item>(), matcher.matches(all, fakeChrome))
+
         // Native app without reported webDomain: matches androidapp:// URI
-        val native = FillTarget.of("com.evil.app", null)
+        val native = FillTarget.of("com.evil.app", null, verifiedBrowser = false)
         assertFalse(native.browser)
         assertEquals("androidapp://com.evil.app", native.uri)
         assertEquals(listOf("app"), matcher.matches(all, native).map { it.id })
@@ -91,7 +96,7 @@ class AutofillTest {
         val never = setOf("https://example.com", "androidapp://com.evil.app")
         assertTrue(matcher.neverSave(never, chrome))
         assertTrue(matcher.neverSave(never, native))
-        assertFalse(matcher.neverSave(never, FillTarget.of("com.android.chrome", "other.test")))
+        assertFalse(matcher.neverSave(never, FillTarget.of("com.android.chrome", "other.test", verifiedBrowser = true)))
     }
 
     @Test

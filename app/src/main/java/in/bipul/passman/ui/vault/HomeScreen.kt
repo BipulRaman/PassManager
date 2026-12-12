@@ -163,7 +163,9 @@ fun HomeScreen(state: VaultState.Open, prefs: Preferences) {
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        // Every tab starts below the status bar, whose strip keeps the screen's solid background:
+        // lists stop under the clock and icons instead of scrolling beneath them.
+        Box(Modifier.fillMaxSize().padding(padding).statusBarsPadding()) {
             when (app.nav.tab) {
                 Tab.VAULT -> VaultTab(
                     state = state,
@@ -374,9 +376,7 @@ private fun SearchHeader(
         stringResource(R.string.cd_vault_health_score, healthReport.score)
     }
     Row(
-        Modifier
-            .statusBarsPadding()
-            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Surface(

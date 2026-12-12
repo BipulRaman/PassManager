@@ -155,6 +155,8 @@ fun BackupScreen() {
                                         BackupProblem.CHANGED -> R.string.backup_problem_changed
                                         BackupProblem.DAMAGED -> R.string.alert_damaged_text
                                         BackupProblem.NEWER_APP -> R.string.alert_newer_text
+                                        BackupProblem.NEW_PASSWORD -> R.string.alert_new_password_text
+                                        BackupProblem.OLD_PASSWORD -> R.string.alert_old_password_text
                                     },
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -471,13 +473,17 @@ fun ChangePasswordScreen() {
     val scope = rememberCoroutineScope()
     val strength = remember(new) { meter.estimate(new) }
     val changed = stringResource(R.string.password_changed)
+    val changedRedoFingerprint = stringResource(R.string.password_changed_fingerprint)
     val valid = current.isNotEmpty() && new.length >= MIN_MASTER_PASSWORD && new == confirm && !strength.common
     val change = {
         busy = true
         scope.launch {
+            val hadFingerprint = app.app.biometric.enabled
             if (app.vault.changePassword(current, new)) {
+                // The vault has a new key: the fingerprint copy of the old one opens nothing any more.
+                if (hadFingerprint) app.app.biometric.disable()
                 app.app.reminder.passwordUsed()
-                app.say(changed)
+                app.say(if (hadFingerprint) changedRedoFingerprint else changed)
                 app.nav.pop()
             } else {
                 wrong = true

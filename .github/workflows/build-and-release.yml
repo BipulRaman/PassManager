@@ -4,7 +4,8 @@ name: Build & Release APK
 # as v1.2.0 → Publish). It tests the app, builds the signed release APK and attaches it to that
 # release as PassManager-v1.2.0.apk. Nothing is built on ordinary pushes.
 #
-# Requires repo secret: DEBUG_KEYSTORE_BASE64 (see .github/workflows/setup-keystore.yml).
+# Requires repo secret DEBUG_KEYSTORE_BASE64, and (for a keystore with its own password)
+# PASSMAN_KEYSTORE_PASSWORD / PASSMAN_KEY_PASSWORD / PASSMAN_KEY_ALIAS: see scripts/set-signing-key.ps1.
 
 on:
   release:
@@ -65,10 +66,8 @@ jobs:
         run: |
           if [ -z "${DEBUG_KEYSTORE_BASE64}" ]; then
             echo "::error::Repository secret DEBUG_KEYSTORE_BASE64 is not set."
-            echo "Run the 'Setup signing keystore (run once)' workflow, then copy the printed"
-            echo "base64 value into Settings → Secrets and variables → Actions →"
-            echo "New repository secret named 'DEBUG_KEYSTORE_BASE64'."
-            echo "Without it, APKs can't be installed over each other."
+            echo "Run scripts/set-signing-key.ps1 on your computer: it sets the signing secrets"
+            echo "without printing them. Without them, APKs can't be installed over each other."
             exit 1
           fi
           KEYSTORE="${RUNNER_TEMP}/passman.keystore"
@@ -85,6 +84,10 @@ jobs:
         env:
           VERSION_NAME: ${{ steps.version.outputs.name }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
+          # A keystore set up before these secrets existed keeps the Android defaults.
+          PASSMAN_KEYSTORE_PASSWORD: ${{ secrets.PASSMAN_KEYSTORE_PASSWORD || 'android' }}
+          PASSMAN_KEY_PASSWORD: ${{ secrets.PASSMAN_KEY_PASSWORD || 'android' }}
+          PASSMAN_KEY_ALIAS: ${{ secrets.PASSMAN_KEY_ALIAS || 'androiddebugkey' }}
         # chmod: commits made on Windows don't carry the wrapper's executable bit.
         run: >
           chmod +x gradlew &&
@@ -97,6 +100,8 @@ jobs:
         shell: bash
         env:
           VERSION_TAG: ${{ steps.version.outputs.tag }}
+          PASSMAN_KEYSTORE_PASSWORD: ${{ secrets.PASSMAN_KEYSTORE_PASSWORD || 'android' }}
+          PASSMAN_KEY_ALIAS: ${{ secrets.PASSMAN_KEY_ALIAS || 'androiddebugkey' }}
         run: |
           SRC=$(ls build/outputs/apk/release/*.apk 2>/dev/null | head -n 1)
           if [ -z "$SRC" ]; then
@@ -111,7 +116,7 @@ jobs:
           # apksigner's line format varies by version ("Signer #1 certificate SHA-256 digest: …",
           # "V2 Signer: certificate SHA-256 digest: …"); the digest is always the last field.
           APK_CERTS=$(printf '%s\n' "$SIGNERS" | grep 'certificate SHA-256 digest:' | awk '{print $NF}' | sort -u || true)
-          KEYSTORE_CERT=$(keytool -exportcert -keystore "$PASSMAN_KEYSTORE" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          KEYSTORE_CERT=$(keytool -exportcert -keystore "$PASSMAN_KEYSTORE" -storepass:env PASSMAN_KEYSTORE_PASSWORD -alias "$PASSMAN_KEY_ALIAS" | sha256sum | cut -d' ' -f1)
           if [ "$APK_CERTS" != "$KEYSTORE_CERT" ]; then
             printf '%s\n' "$SIGNERS"
             echo "::error::APK signer(s) [${APK_CERTS}] do not match the stable keystore (${KEYSTORE_CERT})."

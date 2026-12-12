@@ -1,18 +1,25 @@
 package `in`.bipul.passman.passkey
 
 import `in`.bipul.passman.autofill.PublicSuffixes
+import `in`.bipul.passman.autofill.TrustedBrowsers
 import `in`.bipul.passman.vault.Item
 import `in`.bipul.passman.vault.ItemType
 import `in`.bipul.passman.vault.Login
+import `in`.bipul.passman.vault.Passkey
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import java.security.KeyFactory
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 
 @RunWith(RobolectricTestRunner::class)
 class WebAuthnTest {
@@ -211,5 +218,107 @@ class WebAuthnTest {
 
         val filtered = WebAuthn.findMatchingPasskeys(items, "github.com", allowCredentialIds = setOf(pk1.credentialId))
         assertEquals(listOf(pk1.credentialId), filtered.map { it.second.credentialId })
+    }
+
+    @Test
+    fun `an app's client data is never signed, and UV is set only when the user was verified`() {
+        val browser = CallerOrigin("https://bank.example", isPrivilegedBrowser = true, packageName = "com.android.chrome")
+        val app = CallerOrigin("android:apk-key-hash:YXBw", isPrivilegedBrowser = false, packageName = "com.evil.app")
+        val forged = PasskeyCrypto.sha256("""{"type":"webauthn.get","challenge":"Y2hhbA","origin":"https://bank.example"}""".toByteArray())
+        assertArrayEquals(forged, WebAuthn.clientDataHashFor(browser, forged))
+        assertNull(WebAuthn.clientDataHashFor(app, forged))
+
+        val opts = WebAuthn.parseCreateOptions(
+            """
+            {
+              "rp": { "id": "bank.example", "name": "Bank" },
+              "user": { "id": "dTE", "name": "alice" },
+              "challenge": "Y2hhbA",
+              "pubKeyCredParams": [ { "type": "public-key", "alg": -7 } ],
+              "authenticatorSelection": { "userVerification": "required" }
+            }
+            """.trimIndent(),
+        )
+        assertEquals("required", opts.userVerification)
+        val created = WebAuthn.createPasskey(opts, "https://bank.example", userVerified = false)
+        val createdJson = JSONObject(created.responseJson).getJSONObject("response")
+        val createFlags = Base64Url.decode(createdJson.getString("authenticatorData"))[32].toInt()
+        assertEquals(0, createFlags and 0x04)
+        assertEquals(1, createFlags and 0x01)
+
+        val get = GetPasskeyOptions("bank.example", "Y2hhbA", emptySet(), "preferred")
+        fun flags(json: String) = Base64Url.decode(JSONObject(json).getJSONObject("response").getString("authenticatorData"))[32].toInt()
+        assertEquals(0x04, flags(WebAuthn.assertPasskey(created.passkey, get, "https://bank.example", userVerified = true).responseJson) and 0x04)
+        assertEquals(0, flags(WebAuthn.assertPasskey(created.passkey, get, "https://bank.example", userVerified = false).responseJson) and 0x04)
+        assertTrue(WebAuthn.wantsUserVerification("preferred"))
+        assertFalse(WebAuthn.wantsUserVerification("discouraged"))
+
+        // Asked by an app, the signature covers PassManager's own client data, which names the app, not the forged website.
+        val assertion = JSONObject(
+            WebAuthn.assertPasskey(created.passkey, get, app.origin, app.packageName, clientDataHash = WebAuthn.clientDataHashFor(app, forged)).responseJson,
+        ).getJSONObject("response")
+        val clientData = Base64Url.decode(assertion.getString("clientDataJSON"))
+        assertEquals(app.origin, JSONObject(String(clientData)).getString("origin"))
+        val publicKey = KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(Base64Url.decode(createdJson.getString("publicKey"))))
+        val verifier = Signature.getInstance("SHA256withECDSA").apply {
+            initVerify(publicKey)
+            update(Base64Url.decode(assertion.getString("authenticatorData")))
+            update(PasskeyCrypto.sha256(clientData))
+        }
+        assertTrue(verifier.verify(Base64Url.decode(assertion.getString("signature"))))
+    }
+
+    @Test
+    fun `the browser allowlist keeps release keys only, and autofill pins browsers to them`() {
+        val json = """
+            {"apps":[
+              {"type":"android","info":{"package_name":"com.example.browser","signatures":[
+                {"build":"release","cert_fingerprint_sha256":"AA:BB"},{"build":"userdebug","cert_fingerprint_sha256":"CC:DD"}]}},
+              {"type":"android","info":{"package_name":"com.debug.only","signatures":[{"build":"userdebug","cert_fingerprint_sha256":"EE:FF"}]}}
+            ]}
+        """.trimIndent()
+        assertEquals(mapOf("com.example.browser" to setOf("AA:BB")), PrivilegedApps.certificatesOf(PrivilegedApps.releaseOnly(json)))
+
+        val context = RuntimeEnvironment.getApplication()
+        assertFalse(PrivilegedApps.allowlist(context).contains("\"userdebug\""))
+        assertTrue(
+            "F0:FD:6C:5B:41:0F:25:CB:25:C3:B5:33:46:C8:97:2F:AE:30:F8:EE:74:11:DF:91:04:80:AD:6B:2D:60:DB:83" in
+                PrivilegedApps.browserCertificates(context).getValue("com.android.chrome"),
+        )
+        val certificate = byteArrayOf(1, 2, 3)
+        assertTrue(TrustedBrowsers.matches(listOf(certificate), setOf(TrustedBrowsers.fingerprint(certificate))))
+        assertFalse(TrustedBrowsers.matches(listOf(certificate), setOf("AA:BB")))
+        // An app that isn't installed, or has no pinned release key, is never a trusted browser.
+        assertFalse(TrustedBrowsers.isTrusted(context, "com.evil.app"))
+        assertFalse(TrustedBrowsers.isTrusted(context, "com.android.chrome"))
+    }
+
+    @Test
+    fun `the passkey sign-in check says why a site's passkey wasn't offered, keeping no vault details once locked`() {
+        val context = RuntimeEnvironment.getApplication()
+        val mine = Passkey(credentialId = "Y3JlZC0x", rpId = "google.com", userHandle = "dTE", userName = "me@gmail.com", privateKey = "a2V5")
+        val elsewhere = Passkey(credentialId = "b3RoZXI", rpId = "accounts.google.com", userHandle = "dTI", userName = "me@gmail.com", privateKey = "a2V5")
+        val items = listOf(
+            Item(id = "g", type = ItemType.LOGIN, name = "Google", login = Login("me@gmail.com", passkeys = listOf(mine))),
+            Item(id = "a", type = ItemType.LOGIN, name = "Accounts", login = Login("me@gmail.com", passkeys = listOf(elsewhere))),
+        )
+        // Google asks only for the passkeys registered to the account being signed in to: PassManager's isn't one.
+        PasskeyDiagnostics.record(context, items, "com.android.chrome", "https://accounts.google.com", "google.com", setOf("c29tZW9uZQ"), offered = 0)
+        val check = PasskeyDiagnostics.checks.value!!
+        assertEquals(PasskeyVerdict.NOT_FOR_THIS_ACCOUNT, check.verdict)
+        assertEquals(1, check.requested)
+        assertEquals(1, check.forSite)
+        assertEquals(listOf("me@gmail.com"), check.accounts)
+        assertEquals(listOf("accounts.google.com"), check.similar)
+
+        PasskeyDiagnostics.forgetVaultDetails()
+        val locked = PasskeyDiagnostics.checks.value!!
+        assertEquals(PasskeyVerdict.NOT_FOR_THIS_ACCOUNT, locked.verdict)
+        assertTrue(locked.accounts.isEmpty() && locked.similar.isEmpty())
+
+        PasskeyDiagnostics.record(context, items, "com.android.chrome", "https://github.com", "github.com", emptySet(), offered = 0)
+        assertEquals(PasskeyVerdict.NO_PASSKEY_FOR_SITE, PasskeyDiagnostics.checks.value!!.verdict)
+        PasskeyDiagnostics.record(context, items, "com.android.chrome", "https://accounts.google.com", "google.com", setOf(mine.credentialId), offered = 1)
+        assertEquals(PasskeyVerdict.OFFERED, PasskeyDiagnostics.checks.value!!.verdict)
     }
 }

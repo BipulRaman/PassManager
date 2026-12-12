@@ -157,9 +157,11 @@ class VaultTest {
         reloaded.lock()
         assertEquals(UnlockResult.WRONG_PASSWORD, reloaded.unlock("first-master"))
         assertEquals(UnlockResult.OK, reloaded.unlock("second-master"))
-        // Vault key itself did not change, so biometric key still opens it
+        assertEquals(1, (reloaded.current as VaultState.Open).active.size)
+        // A new master password comes with a new vault key: the old one (as kept for fingerprint unlock) opens nothing now.
+        assertFalse(reloaded.vaultKey()!!.contentEquals(savedKey))
         reloaded.lock()
-        assertEquals(UnlockResult.OK, reloaded.unlockWithKey(savedKey))
+        assertEquals(UnlockResult.WRONG_PASSWORD, reloaded.unlockWithKey(savedKey))
     }
 
     @Test
