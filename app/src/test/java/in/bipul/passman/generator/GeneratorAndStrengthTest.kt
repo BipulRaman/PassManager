@@ -34,9 +34,10 @@ class GeneratorAndStrengthTest {
     fun `bundled EFF wordlist has 7776 words and generates passphrases`() {
         val words = Wordlist.get(RuntimeEnvironment.getApplication())
         assertEquals(7776, words.size)
-        val opts = GeneratorOptions(mode = GeneratorMode.PASSPHRASE, words = 5, separator = "-", capitalize = true, includeNumber = true)
+        // A space: a few words in the list have a hyphen of their own (t-shirt, yo-yo).
+        val opts = GeneratorOptions(mode = GeneratorMode.PASSPHRASE, words = 5, separator = " ", capitalize = true, includeNumber = true)
         val phrase = PasswordGenerator.generate(opts, words)
-        val parts = phrase.split('-')
+        val parts = phrase.split(' ')
         assertEquals(5, parts.size)
         assertTrue(parts.all { it[0].isUpperCase() })
         assertEquals(1, parts.count { it.last().isDigit() })
