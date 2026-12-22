@@ -36,6 +36,7 @@ import `in`.bipul.passman.ui.settings.AboutScreen
 import `in`.bipul.passman.ui.settings.BackupScreen
 import `in`.bipul.passman.ui.settings.ChangePasswordScreen
 import `in`.bipul.passman.ui.settings.PasskeysScreen
+import `in`.bipul.passman.ui.settings.ResetPasswordScreen
 import `in`.bipul.passman.ui.settings.SyncReviewScreen
 import `in`.bipul.passman.ui.settings.TrashScreen
 import `in`.bipul.passman.ui.theme.LocalDarkTheme
@@ -72,7 +73,7 @@ fun PassManagerUi(app: PassManagerApp, onDarkTheme: (Boolean) -> Unit, onSecure:
                     Phase.LOADING -> Box(Modifier.fillMaxSize())
                     Phase.SETUP -> SetupScreen()
                     Phase.UNREADABLE -> UnreadableScreen(newer = (state as? VaultState.Unreadable)?.newer == true)
-                    Phase.LOCKED -> UnlockScreen(onUnlocked = { withPassword -> app.unlocked(withPassword) })
+                    Phase.LOCKED -> UnlockScreen(allowReset = true, onUnlocked = { withPassword -> app.unlocked(withPassword) })
                     Phase.OPEN -> (state as? VaultState.Open)?.let { OpenVault(app, it, prefs) } ?: Box(Modifier.fillMaxSize())
                 }
             }
@@ -108,6 +109,7 @@ private fun OpenVault(app: PassManagerApp, state: VaultState.Open, prefs: Prefer
                     Screen.Trash -> TrashScreen(state)
                     Screen.Backup -> BackupScreen()
                     Screen.ChangePassword -> ChangePasswordScreen()
+                    Screen.ResetPassword -> ResetPasswordScreen()
                     Screen.About -> AboutScreen()
                     Screen.Health -> HealthScreen(state)
                     Screen.Generator -> GeneratorScreen()

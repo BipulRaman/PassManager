@@ -71,6 +71,7 @@ import `in`.bipul.passman.ui.components.StrengthMeterBar
 import `in`.bipul.passman.ui.components.Tile
 import `in`.bipul.passman.ui.components.kindName
 import `in`.bipul.passman.ui.lock.MIN_MASTER_PASSWORD
+import `in`.bipul.passman.ui.lock.ResetPasswordForm
 import `in`.bipul.passman.ui.theme.Depth
 import `in`.bipul.passman.ui.transfer.TransferDialogs
 import `in`.bipul.passman.ui.transfer.rememberTransfer
@@ -475,6 +476,7 @@ fun ChangePasswordScreen() {
     val changed = stringResource(R.string.password_changed)
     val changedRedoFingerprint = stringResource(R.string.password_changed_fingerprint)
     val valid = current.isNotEmpty() && new.length >= MIN_MASTER_PASSWORD && new == confirm && !strength.common
+    val canReset = remember { app.app.biometric.enabled }
     val change = {
         busy = true
         scope.launch {
@@ -511,6 +513,9 @@ fun ChangePasswordScreen() {
                 isError = wrong,
                 supportingText = if (wrong) stringResource(R.string.wrong_password) else null,
             )
+            if (canReset) {
+                TextButton(onClick = { app.nav.push(Screen.ResetPassword) }, enabled = !busy) { Text(stringResource(R.string.forgot_current_password)) }
+            }
             PasswordField(
                 value = new,
                 onValueChange = { new = it },
@@ -543,6 +548,33 @@ fun ChangePasswordScreen() {
             },
             onDismiss = { askWeak = false },
         )
+    }
+}
+
+/** Change master password → "Forgot it?": a new one, proven with the screen lock and a fingerprint. */
+@Composable
+fun ResetPasswordScreen() {
+    val app = LocalAppState.current
+    val done = stringResource(R.string.password_reset_done)
+    Scaffold(
+        topBar = { BackTopBar(stringResource(R.string.reset_title), onBack = { app.nav.pop() }) },
+        snackbarHost = { SnackbarHost(app.snackbar) },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(stringResource(R.string.reset_intro), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ResetPasswordForm(
+                onReset = {
+                    app.say(done)
+                    // Back past Change master password too: there's nothing left to change there.
+                    app.nav.pop()
+                    app.nav.pop()
+                },
+                onUnavailable = {},
+            )
+        }
     }
 }
 

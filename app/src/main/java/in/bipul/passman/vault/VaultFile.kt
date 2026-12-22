@@ -5,6 +5,7 @@ import `in`.bipul.passman.crypto.KdfParams
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
+import java.security.MessageDigest
 
 /** The file isn't a PassManager vault (or backup) at all. */
 class NotVaultException : IOException("Not a PassManager vault")
@@ -38,6 +39,16 @@ class VaultFile(
     /** Whether [other] seals the vault key with the same master password setup (same KDF, salt and sealed key). */
     fun sameKeyAs(other: VaultFile): Boolean =
         vaultId == other.vaultId && kdf == other.kdf && salt.contentEquals(other.salt) && key.contentEquals(other.key)
+
+    /**
+     * A SHA-256 of this file's master password setup (KDF, salt and sealed key), which each save puts
+     * inside the encrypted data ([VaultContents.keyCheck]): only the vault key can make the two match,
+     * so another phone can trust a new master password from a file without knowing it.
+     */
+    fun keyCheck(): String {
+        val setup = "PassManager key check|$vaultId|${kdf.memoryKiB}|${kdf.iterations}|${kdf.parallelism}|${Bytes.base64(salt)}|${Bytes.base64(key)}"
+        return Bytes.base64(MessageDigest.getInstance("SHA-256").digest(setup.toByteArray(Charsets.UTF_8)))
+    }
 
     fun toBytes(): ByteArray = JSONObject()
         .put("app", APP)

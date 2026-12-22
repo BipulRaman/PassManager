@@ -26,6 +26,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -110,7 +111,7 @@ private fun ChangesReview(review: SyncReview, padding: PaddingValues) {
     var understood by remember(review) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var askKeep by remember { mutableStateOf(false) }
-    val synced = stringResource(R.string.sync_done)
+    val synced = stringResource(if (review.followsPassword) R.string.sync_done_password else R.string.sync_done)
     val syncedRedoFingerprint = stringResource(R.string.sync_done_fingerprint)
     val changedAgain = stringResource(R.string.sync_changed_again)
     val failed = stringResource(R.string.backup_failed)
@@ -129,6 +130,15 @@ private fun ChangesReview(review: SyncReview, padding: PaddingValues) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "intro") { Intro(review) }
+            if (review.followsPassword) {
+                item(key = "reset") {
+                    Notice(
+                        R.drawable.ic_lock_reset,
+                        R.string.sync_follow_password_title,
+                        stringResource(R.string.sync_follow_password_text, review.writer.ifBlank { stringResource(R.string.sync_other_phone) }),
+                    )
+                }
+            }
             if (a.rollback) item(key = "rollback") { Notice(R.drawable.ic_warning, R.string.sync_rollback_title, stringResource(R.string.sync_rollback_text), danger = true) }
             if (a.massRemoval) {
                 item(key = "mass") {
@@ -608,10 +618,15 @@ fun BackupAlert(modifier: Modifier = Modifier) {
     val app = LocalAppState.current
     val backup by app.app.backup.states.collectAsState()
     val review by app.app.backup.reviews.collectAsState()
+    val from = backup.passwordFrom
+    if (backup.problem == null && from != null) {
+        PasswordTakenNotice(from, modifier)
+        return
+    }
     val (title, text) = when (backup.problem) {
         BackupProblem.CHANGED -> {
             val r = review ?: return
-            val n = r.analysis.incoming.size + r.analysis.conflicts.size + (if (r.keyChanged) 1 else 0)
+            val n = r.analysis.incoming.size + r.analysis.conflicts.size + (if (r.keyChanged || r.followsPassword) 1 else 0)
             stringResource(R.string.alert_changed_title, r.writer.ifBlank { stringResource(R.string.sync_other_phone) }) to
                 pluralStringResource(R.plurals.alert_changed_text, n, n)
         }
@@ -640,6 +655,33 @@ fun BackupAlert(modifier: Modifier = Modifier) {
                 Text(text, style = MaterialTheme.typography.bodySmall)
             }
             Text(stringResource(R.string.sync_review), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp))
+        }
+    }
+}
+
+/** Shown on the Vault tab until dismissed: syncing switched this phone to the master password reset on [from]. */
+@Composable
+private fun PasswordTakenNotice(from: String, modifier: Modifier) {
+    val app = LocalAppState.current
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    ) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            PassIcon(R.drawable.ic_lock_reset, null, Modifier.size(24.dp))
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.sync_follow_password_title), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    stringResource(R.string.alert_password_taken_text, from.ifBlank { stringResource(R.string.sync_other_phone) }),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            IconButton(onClick = { app.app.backup.passwordNoticeSeen() }) { PassIcon(R.drawable.ic_close, stringResource(R.string.cd_close)) }
         }
     }
 }

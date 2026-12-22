@@ -227,10 +227,11 @@ private fun CreateVault(onBack: () -> Unit) {
 
 /**
  * The vault is locked: the master password, or a fingerprint, opens it. Also used by autofill's
- * screen, with its own [title].
+ * screen, with its own [title]. With [allowReset] (the app itself), a forgotten master password can be
+ * reset there while fingerprint unlock is on.
  */
 @Composable
-fun UnlockScreen(title: String? = null, onUnlocked: (withPassword: Boolean) -> Unit) {
+fun UnlockScreen(title: String? = null, allowReset: Boolean = false, onUnlocked: (withPassword: Boolean) -> Unit) {
     val context = LocalContext.current
     val app = context.passApp
     val activity = LocalActivity.current as? FragmentActivity
@@ -240,6 +241,8 @@ fun UnlockScreen(title: String? = null, onUnlocked: (withPassword: Boolean) -> U
     var busy by remember { mutableStateOf(false) }
     val reminderDue = remember { app.reminder.due }
     var biometric by remember { mutableStateOf(app.biometric.enabled && !reminderDue) }
+    var canReset by remember { mutableStateOf(allowReset && app.biometric.enabled) }
+    var resetting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val wrong = stringResource(R.string.wrong_password)
     val damaged = stringResource(R.string.vault_damaged)
@@ -287,6 +290,7 @@ fun UnlockScreen(title: String? = null, onUnlocked: (withPassword: Boolean) -> U
                         } else {
                             app.biometric.disable()
                             biometric = false
+                            canReset = false
                             notice = invalidated
                         }
                     }
@@ -296,9 +300,13 @@ fun UnlockScreen(title: String? = null, onUnlocked: (withPassword: Boolean) -> U
             }
             BiometricUnlock.Start.Invalidated -> {
                 biometric = false
+                canReset = false
                 notice = invalidated
             }
-            BiometricUnlock.Start.Off -> biometric = false
+            BiometricUnlock.Start.Off -> {
+                biometric = false
+                canReset = false
+            }
         }
     }
     LaunchedEffect(Unit) {
@@ -306,6 +314,30 @@ fun UnlockScreen(title: String? = null, onUnlocked: (withPassword: Boolean) -> U
             delay(250)
             fingerprint()
         }
+    }
+    if (resetting) {
+        androidx.activity.compose.BackHandler { resetting = false }
+        LockPage {
+            Hero(R.drawable.ic_lock_reset)
+            Text(stringResource(R.string.reset_title), style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                stringResource(R.string.reset_intro),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(24.dp))
+            ResetPasswordForm(
+                onReset = { onUnlocked(true) },
+                onUnavailable = {
+                    biometric = false
+                    canReset = false
+                },
+            )
+            TextButton(onClick = { resetting = false }) { Text(stringResource(R.string.back)) }
+        }
+        return
     }
     LockPage {
         Hero(R.drawable.ic_lock)
@@ -340,6 +372,17 @@ fun UnlockScreen(title: String? = null, onUnlocked: (withPassword: Boolean) -> U
                 Spacer(Modifier.width(10.dp))
                 Text(stringResource(R.string.unlock_biometric))
             }
+        }
+        if (canReset) {
+            Spacer(Modifier.height(6.dp))
+            TextButton(
+                onClick = {
+                    error = null
+                    notice = null
+                    resetting = true
+                },
+                enabled = !busy,
+            ) { Text(stringResource(R.string.forgot_password)) }
         }
         notice?.let {
             Spacer(Modifier.height(16.dp))

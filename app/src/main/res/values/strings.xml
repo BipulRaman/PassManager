@@ -66,6 +66,7 @@
     <string name="unlock">Unlock</string>
     <string name="unlock_biometric">Use fingerprint or face</string>
     <string name="use_master_password">Use master password</string>
+    <string name="forgot_password">Forgot master password?</string>
     <string name="wrong_password">Wrong master password</string>
     <string name="vault_damaged">The vault couldn\'t be opened: it\'s damaged.</string>
     <string name="biometric_prompt_title">Unlock PassManager</string>
@@ -407,6 +408,15 @@
     <string name="current_password">Current master password</string>
     <string name="new_password">New master password</string>
     <string name="password_changed">Master password changed</string>
+    <string name="forgot_current_password">Forgot it? Reset with fingerprint</string>
+    <string name="reset_title">Reset master password</string>
+    <string name="reset_intro">Choose a new master password. To prove it\'s you, you\'ll enter your phone\'s screen lock (PIN, pattern or password), then touch the fingerprint sensor.</string>
+    <string name="reset_note">Your entries stay as they are: only the master password changes. Fingerprint unlock keeps working, and your other phone switches to the new password when it next syncs. Backups made before still open with the old password.</string>
+    <string name="reset_screen_lock_subtitle">Enter your phone\'s screen lock</string>
+    <string name="reset_fingerprint_subtitle">Now confirm with your fingerprint</string>
+    <string name="reset_no_screen_lock">This phone has no screen lock, so the master password can\'t be reset here.</string>
+    <string name="reset_unavailable">Fingerprint unlock is off or no longer works on this phone (it turns off when fingerprints, face or the screen lock change), so the master password can\'t be reset here.</string>
+    <string name="password_reset_done">Master password reset</string>
     <string name="setting_autofill">Autofill service</string>
     <string name="setting_autofill_on">On: PassManager fills in passwords in apps and browsers</string>
     <string name="setting_autofill_off">Off: tap to choose PassManager as the phone\'s autofill service</string>
@@ -560,6 +570,10 @@
     <string name="sync_replaced_unreadable">That copy can\'t be opened with this vault</string>
     <string name="password_changed_fingerprint">Master password changed. Fingerprint unlock was turned off: turn it on again in Settings.</string>
     <string name="sync_done_fingerprint">Synced, with the new master password. Fingerprint unlock was turned off: turn it on again in Settings.</string>
+    <string name="sync_done_password">Synced, with the new master password</string>
+    <string name="sync_follow_password_title">New master password</string>
+    <string name="sync_follow_password_text">The master password was reset on %1$s. Syncing switches this phone to the new password too; fingerprint unlock keeps working.</string>
+    <string name="alert_password_taken_text">The master password was reset on %1$s: this phone now unlocks with the new one too.</string>
     <string name="sync_key_adopt_given">From then on, this phone opens with it too. Fingerprint unlock is turned off, to turn on again.</string>
     <string name="sync_new_password_title">Your master password changed on another phone</string>
     <string name="sync_new_password_text">The backup file was saved with a new master password, so it only opens with that password. Enter it to see what changed; nothing is applied until you review it, and the file isn\'t written over.</string>

@@ -82,6 +82,11 @@ data class BackupState(
     val undoAt: Long = 0,
     /** When a changed or damaged backup file was replaced with this phone's vault; a copy of it is kept. */
     val replacedAt: Long = 0,
+    /**
+     * The phone whose reset master password this phone took while syncing (or "" for an unnamed one),
+     * shown until the user has seen it; null when there's nothing to tell.
+     */
+    val passwordFrom: String? = null,
 ) {
     val on: Boolean get() = uri.isNotEmpty()
 }
@@ -89,7 +94,8 @@ data class BackupState(
 /**
  * What changed in the backup file outside this phone, for the user to review before anything is
  * synced. [keyChanged]: the file opens with a different master password (changed on the other phone).
- * [writer] and [written] say which phone saved the file last, and when.
+ * [followsPassword]: the other phone reset the master password (keeping the vault key), which syncing
+ * takes without asking. [writer] and [written] say which phone saved the file last, and when.
  */
 class SyncReview internal constructor(
     val analysis: VaultSync.Analysis,
@@ -101,6 +107,7 @@ class SyncReview internal constructor(
     internal val base: VaultContents?,
     /** The other phone's new vault key (its master password change gave the vault a new one), already proven. */
     internal val newVaultKey: ByteArray? = null,
+    val followsPassword: Boolean = false,
 ) {
     /** The master password was already typed to open the file: nothing more to ask before syncing. */
     val passwordGiven: Boolean get() = newVaultKey != null
@@ -122,7 +129,11 @@ enum class SyncResult { DONE, WRONG_PASSWORD, FILE_CHANGED, FAILED }
  *   asking; anything from the other phone waits for the user's review ([reviews]).
  * - Applying a sync keeps a copy of this phone's vault first (Undo last sync); replacing a changed or
  *   damaged file keeps a copy of it. A new master password from the other phone is only taken once
- *   the user types it and it opens to this same vault key.
+ *   the user types it and it opens to this same vault key, except a reset one (the vault key stayed,
+ *   just opened the file, and names that password inside, which only the vault key can do): that's
+ *   taken from a file newer than the last synced one, when the password is newer than this phone's
+ *   (counted inside, so an older password put back is never followed) and this phone's own is still
+ *   the one it last synced.
  * - Every write is read back and compared; the file is checked again right before a sync is written.
  * - Never overwritten: other files, other vaults' backups, files from newer app versions, and (while
  *   the vault is locked, so nothing can be compared) a file changed elsewhere.
@@ -252,8 +263,24 @@ class AutoBackup(
                 val localFile = parseOrNull(local) ?: return failed(s, BackupProblem.UNREACHABLE)
                 val analysis = VaultSync.analyze(base, mine, check.contents)
                 val keyChanged = !check.file.sameKeyAs(localFile) && (baseFile == null || !check.file.sameKeyAs(baseFile))
-                if (!analysis.needsReview && !keyChanged) {
+                // A master password reset on the other phone (the vault key stayed: it just opened the file, and
+                // names that password inside), newer than this phone's, saved since this phone last synced, while
+                // this phone still has the password it synced: taken as it is.
+                val followsPassword = keyChanged && check.contents.keyCheck == check.file.keyCheck() &&
+                    check.contents.passwordVersion > mine.passwordVersion &&
+                    base != null && baseFile != null && localFile.sameKeyAs(baseFile) && check.contents.generation > base.generation
+                if (!analysis.needsReview && (!keyChanged || followsPassword)) {
                     dropReview()
+                    if (followsPassword) {
+                        val followed = try {
+                            vault.applySync(check.file, expect = baseFile) { it.copy(passwordVersion = maxOf(it.passwordVersion, check.contents.passwordVersion)) }
+                        } catch (e: VaultLockedException) {
+                            false
+                        }
+                        // Locked, or this phone's own master password changed meanwhile: the next sync looks again.
+                        if (!followed) return failed(s, BackupProblem.CHANGED)
+                        save(state.value.copy(passwordFrom = check.contents.writer))
+                    }
                     if (vault.adoptIfSame(existing)) {
                         // Already in step (the other phone saved the same vault): nothing to write, so phones settle.
                         remember(existing)
@@ -265,7 +292,16 @@ class AutoBackup(
                     }
                 } else {
                     dropReview()
-                    review.value = SyncReview(analysis, keyChanged, check.contents.writer, check.contents.written, sha256(existing), check, base)
+                    review.value = SyncReview(
+                        analysis,
+                        keyChanged && !followsPassword,
+                        check.contents.writer,
+                        check.contents.written,
+                        sha256(existing),
+                        check,
+                        base,
+                        followsPassword = followsPassword,
+                    )
                     failed(s, BackupProblem.CHANGED)
                 }
             }
@@ -274,7 +310,8 @@ class AutoBackup(
 
     /**
      * Applies the reviewed changes: [choices] settles entries changed on both phones; [adoptKey] takes the
-     * other phone's new master password, which [password] must open to this same vault.
+     * other phone's new master password, which [password] must open to this same vault (a reset one,
+     * [SyncReview.followsPassword], is always taken).
      */
     suspend fun applySync(choices: Map<String, VaultSync.Side>, adoptKey: Boolean, password: String?): SyncResult = mutex.withLock {
         val pending = review.value ?: return@withLock SyncResult.FAILED
@@ -291,21 +328,34 @@ class AutoBackup(
                 return@guarded false
             }
             val takeKey = pending.keyChanged && adoptKey
+            val before = vault.fileBytes() ?: return@guarded false
+            val beforeHeader = parseOrNull(before)
             // A new vault key was already proven with the password that opened the file.
             if (takeKey && pending.newVaultKey == null && (password.isNullOrEmpty() || !vault.keyMatches(pending.remote.file, password))) {
                 result = SyncResult.WRONG_PASSWORD
                 return@guarded false
             }
-            val before = vault.fileBytes() ?: return@guarded false
+            // A reset password from the other phone, unless this phone set one of its own since the review.
+            val syncedHeader = readBase()?.let(::parseOrNull)
+            val followPassword = pending.followsPassword && syncedHeader != null && beforeHeader?.sameKeyAs(syncedHeader) == true
+            val adopt = takeKey || followPassword
             // A copy of the key: locking meanwhile wipes the review's own, never the one being used.
             val newKey = if (takeKey) pending.newVaultKey?.copyOf() else null
-            try {
+            val applied = try {
                 // Merged with the vault as it is when saving, so nothing saved meanwhile is lost.
-                vault.applySync(if (takeKey) pending.remote.file else null, newKey) { current ->
-                    VaultSync.merge(pending.base, current, pending.remote.contents, choices)
+                vault.applySync(if (adopt) pending.remote.file else null, newKey, expect = if (adopt) beforeHeader else null) { current ->
+                    val merged = VaultSync.merge(pending.base, current, pending.remote.contents, choices)
+                    if (adopt) merged.copy(passwordVersion = maxOf(merged.passwordVersion, pending.remote.contents.passwordVersion)) else merged
                 }
             } finally {
                 newKey?.fill(0)
+            }
+            if (!applied) {
+                // This phone's master password changed meanwhile: look again rather than mix the two.
+                dropReview()
+                sync()
+                result = SyncResult.FILE_CHANGED
+                return@guarded false
             }
             dropReview()
             val adopted = vault.adoptIfSame(existing)
@@ -518,6 +568,11 @@ class AutoBackup(
         save(state.value.copy(replacedAt = 0))
     }
 
+    /** The user has seen that this phone took the other phone's reset master password. */
+    fun passwordNoticeSeen() {
+        if (state.value.passwordFrom != null) save(state.value.copy(passwordFrom = null))
+    }
+
     /** Runs [block] on the file, turning the ways a document can fail into [BackupProblem.UNREACHABLE]. */
     private suspend fun guarded(s: BackupState, block: suspend (Uri) -> Boolean): Boolean = withContext(Dispatchers.IO) {
         try {
@@ -700,6 +755,7 @@ class AutoBackup(
         failedAt = prefs.getLong(FAILED_AT, 0),
         undoAt = prefs.getLong(UNDO_AT, 0),
         replacedAt = prefs.getLong(REPLACED_AT, 0),
+        passwordFrom = prefs.getString(PASSWORD_FROM, null),
     )
 
     private fun save(s: BackupState) {
@@ -712,6 +768,7 @@ class AutoBackup(
             putLong(FAILED_AT, s.failedAt)
             putLong(UNDO_AT, s.undoAt)
             putLong(REPLACED_AT, s.replacedAt)
+            if (s.passwordFrom == null) remove(PASSWORD_FROM) else putString(PASSWORD_FROM, s.passwordFrom)
         }
         state.value = s
     }
@@ -731,6 +788,7 @@ class AutoBackup(
         private const val FAILED_AT = "failed_at"
         private const val UNDO_AT = "undo_at"
         private const val REPLACED_AT = "replaced_at"
+        private const val PASSWORD_FROM = "password_from"
         private const val LAST_HASH = "last_hash"
         private const val UNDO_HASH = "undo_hash"
 

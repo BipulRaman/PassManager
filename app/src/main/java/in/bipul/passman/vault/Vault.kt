@@ -111,9 +111,8 @@ class Vault(
         val master = withContext(cpu) { MasterKey.derive(password, salt, kdf) }
         try {
             val sealedKey = Aead.seal(master, vaultKey, VaultFile.keyContext(vaultId))
-            val contents = VaultContents()
-            val data = Aead.seal(vaultKey, ItemJson.write(contents).toByteArray(Charsets.UTF_8), VaultFile.dataContext(vaultId))
-            write(VaultFile(vaultId, kdf, salt, sealedKey, data))
+            val (sealed, contents) = seal(VaultFile(vaultId, kdf, salt, sealedKey, ByteArray(0)), vaultKey, VaultContents())
+            write(sealed)
             setKey(vaultKey)
             state.value = VaultState.Open(contents, 1)
         } finally {
@@ -177,10 +176,15 @@ class Vault(
         val master = withContext(cpu) { MasterKey.derive(new, salt, kdf) }
         val newKey = Bytes.random(Aead.KEY_BYTES)
         try {
-            val contents = open.contents.copy(generation = open.contents.generation + 1, writer = device, written = clock())
+            val next = open.contents.copy(
+                generation = open.contents.generation + 1,
+                writer = device,
+                written = clock(),
+                passwordVersion = open.contents.passwordVersion + 1,
+            )
             val sealedKey = Aead.seal(master, newKey, VaultFile.keyContext(f.vaultId))
-            val data = Aead.seal(newKey, ItemJson.write(contents).toByteArray(Charsets.UTF_8), VaultFile.dataContext(f.vaultId))
-            write(VaultFile(f.vaultId, kdf, salt, sealedKey, data))
+            val (sealed, contents) = seal(VaultFile(f.vaultId, kdf, salt, sealedKey, ByteArray(0)), newKey, next)
+            write(sealed)
             // Locked meanwhile: it stays locked (and opens with the new password).
             if (replaceKeyIfUnlocked(newKey)) state.value = VaultState.Open(contents, open.revision + 1)
             true
@@ -188,6 +192,45 @@ class Vault(
             master.fill(0)
             newKey.fill(0)
         }
+    }
+
+    /**
+     * Sets a new master password for someone who forgot theirs: [vaultKey] (fingerprint unlock's copy,
+     * opened once they proved who they are) must open the vault. Unlike [changePassword], the vault key
+     * stays and only the master password around it changes, so fingerprint unlock keeps working and
+     * other phones syncing this vault take the new password without it being typed there. Backups made
+     * before still open with the forgotten password. A locked vault is left unlocked. False if [vaultKey]
+     * doesn't open the vault.
+     */
+    suspend fun resetPassword(vaultKey: ByteArray, new: String): Boolean = mutex.withLock {
+        val f = file ?: return@withLock false
+        val saved = try {
+            decrypt(f, vaultKey)
+        } catch (e: BadKeyException) {
+            return@withLock false
+        } catch (e: JSONException) {
+            return@withLock false
+        }
+        val open = state.value as? VaultState.Open
+        val current = open?.contents ?: saved
+        val next = current.copy(generation = current.generation + 1, writer = device, written = clock(), passwordVersion = current.passwordVersion + 1)
+        val salt = Bytes.random(MasterKey.SALT_BYTES)
+        val master = withContext(cpu) { MasterKey.derive(new, salt, kdf) }
+        val contents = try {
+            val sealedKey = Aead.seal(master, vaultKey, VaultFile.keyContext(f.vaultId))
+            val (sealed, named) = seal(VaultFile(f.vaultId, kdf, salt, sealedKey, ByteArray(0)), vaultKey, next)
+            write(sealed)
+            named
+        } finally {
+            master.fill(0)
+        }
+        if (open == null) {
+            setKey(vaultKey.copyOf())
+            state.value = VaultState.Open(contents, 1)
+        } else if (isUnlocked) {
+            state.value = VaultState.Open(contents, open.revision + 1)
+        }
+        true
     }
 
     /** Adds [item], or saves the changes to it; a replaced password goes into the login's history. */
@@ -357,14 +400,23 @@ class Vault(
         state.value = VaultState.None
     }
 
-    private suspend fun change(transform: (VaultContents) -> VaultContents) = update(null, null, transform)
+    private suspend fun change(transform: (VaultContents) -> VaultContents) {
+        update(null, null, null, transform)
+    }
 
     /**
      * Saves [transform]'s result; with [keyFrom], also takes that file's sealed vault key (a new master
      * password), and with [newVaultKey] (the vault key [keyFrom] seals, when it changed too) encrypts
-     * with that key from now on.
+     * with that key from now on. With [expect], only while this vault's master password is still that
+     * file's. False, saving nothing, when it isn't, or when [keyFrom] (without [newVaultKey]) doesn't
+     * open with this vault's key as it is now (its master password changed meanwhile).
      */
-    private suspend fun update(keyFrom: VaultFile?, newVaultKey: ByteArray?, transform: (VaultContents) -> VaultContents) = mutex.withLock {
+    private suspend fun update(
+        keyFrom: VaultFile?,
+        newVaultKey: ByteArray?,
+        expect: VaultFile?,
+        transform: (VaultContents) -> VaultContents,
+    ): Boolean = mutex.withLock {
         val open = state.value as? VaultState.Open ?: throw VaultLockedException()
         // Passwords, 2FA codes and passkeys are always kept as separate entries, whatever the change.
         val shaped = transform(open.contents).let { c ->
@@ -372,23 +424,43 @@ class Vault(
             val ids = items.mapTo(HashSet()) { it.id }
             c.copy(items = items, totpOrder = c.totpOrder.filter { it in ids }.distinct())
         }
-        if (shaped == open.contents && keyFrom == null) return@withLock
+        if (shaped == open.contents && keyFrom == null) return@withLock true
         val next = shaped.copy(generation = maxOf(shaped.generation, open.contents.generation) + 1, writer = device, written = clock())
         val f = file ?: throw VaultLockedException()
+        if (expect != null && !f.sameKeyAs(expect)) return@withLock false
         val adopting = keyFrom != null && keyFrom.vaultId == f.vaultId
         val vaultKey = (if (adopting && newVaultKey != null) newVaultKey.copyOf() else synchronized(keyLock) { key?.copyOf() })
             ?: throw VaultLockedException()
-        try {
-            val data = Aead.seal(vaultKey, ItemJson.write(next).toByteArray(Charsets.UTF_8), VaultFile.dataContext(f.vaultId))
-            val target = if (adopting) f.withKey(keyFrom!!.kdf, keyFrom.salt, keyFrom.key) else f
-            write(target.withData(data))
+        val saved = try {
+            // Only a master password around this very vault key is taken (never one sealing a key since replaced).
+            if (adopting && newVaultKey == null && !opensWith(keyFrom!!, vaultKey)) return@withLock false
+            val (sealed, named) = seal(if (adopting) f.withKey(keyFrom!!.kdf, keyFrom.salt, keyFrom.key) else f, vaultKey, next)
+            write(sealed)
             // Locked meanwhile: it stays locked (and opens with the adopted password).
             if (adopting && newVaultKey != null) replaceKeyIfUnlocked(vaultKey)
+            named
         } finally {
             vaultKey.fill(0)
         }
         // Locked while saving: the change is saved, but the items aren't shown any more.
-        if (isUnlocked) state.value = VaultState.Open(next, open.revision + 1)
+        if (isUnlocked) state.value = VaultState.Open(saved, open.revision + 1)
+        true
+    }
+
+    private fun opensWith(f: VaultFile, vaultKey: ByteArray): Boolean = try {
+        decrypt(f, vaultKey)
+        true
+    } catch (e: BadKeyException) {
+        false
+    } catch (e: JSONException) {
+        false
+    }
+
+    /** [contents] sealed with [vaultKey] into a file with [header]'s master password, which they name ([VaultFile.keyCheck]). */
+    private fun seal(header: VaultFile, vaultKey: ByteArray, contents: VaultContents): Pair<VaultFile, VaultContents> {
+        val named = contents.copy(keyCheck = header.keyCheck())
+        val data = Aead.seal(vaultKey, ItemJson.write(named).toByteArray(Charsets.UTF_8), VaultFile.dataContext(header.vaultId))
+        return header.withData(data) to named
     }
 
     /** What a backup file is, to this unlocked vault. */
@@ -442,16 +514,24 @@ class Vault(
     val contents: VaultContents? get() = (state.value as? VaultState.Open)?.contents
 
     /**
-     * Applies a sync the user agreed to: [transform] gets this phone's vault as it is right now (so a
-     * change saved meanwhile isn't lost). With [keyFrom] (a backup file of this vault whose master
-     * password changed on another phone, already proven with [keyMatches] or [openWithPassword]), takes
-     * its master password too, and its [newVaultKey] when the vault key changed with it.
+     * Applies a sync: [transform] gets this phone's vault as it is right now (so a change saved
+     * meanwhile isn't lost). With [keyFrom] (a backup file of this vault whose master password changed
+     * on another phone: proven with [keyMatches] or [openWithPassword], or a reset one naming itself
+     * inside), takes its master password too, and its [newVaultKey] when the vault key changed with it.
+     * With [expect], only while this phone's master password is still that file's. False, changing
+     * nothing, when this phone's master password changed meanwhile.
      */
-    suspend fun applySync(keyFrom: VaultFile? = null, newVaultKey: ByteArray? = null, transform: (VaultContents) -> VaultContents) =
-        update(keyFrom, newVaultKey, transform)
+    suspend fun applySync(
+        keyFrom: VaultFile? = null,
+        newVaultKey: ByteArray? = null,
+        expect: VaultFile? = null,
+        transform: (VaultContents) -> VaultContents,
+    ): Boolean = update(keyFrom, newVaultKey, expect, transform)
 
     /** Counts saves from at least [generation] on, so other phones don't take this vault for an old copy. */
-    suspend fun raiseGeneration(generation: Long) = update(null, null) { it.copy(generation = maxOf(it.generation, generation)) }
+    suspend fun raiseGeneration(generation: Long) {
+        update(null, null, null) { it.copy(generation = maxOf(it.generation, generation)) }
+    }
 
     /** This vault's file sealed with another master password, opened with it. */
     class Unsealed(val file: VaultFile, val vaultKey: ByteArray, val contents: VaultContents)

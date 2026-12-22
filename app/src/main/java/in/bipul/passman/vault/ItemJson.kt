@@ -10,6 +10,9 @@ import org.json.JSONObject
  *
  * [generation] counts the vault's saves (syncing carries the highest on), so a backup file older than
  * the one a phone last synced shows up; [writer] and [written] say which phone saved it last, and when.
+ * [keyCheck] names the master password setup it was saved under ([VaultFile.keyCheck]);
+ * [passwordVersion] counts master password changes and resets (a phone taking another's carries its
+ * count on), so a reset password is only followed when it's newer than this phone's.
  */
 data class VaultContents(
     val items: List<Item> = emptyList(),
@@ -18,6 +21,8 @@ data class VaultContents(
     val generation: Long = 0,
     val writer: String = "",
     val written: Long = 0,
+    val keyCheck: String = "",
+    val passwordVersion: Long = 0,
 )
 
 /** How the vault's contents are written as JSON before they're encrypted. Empty values are left out. */
@@ -32,6 +37,8 @@ object ItemJson {
         .apply { if (contents.generation > 0) put("generation", contents.generation) }
         .apply { if (contents.writer.isNotEmpty()) put("writer", contents.writer) }
         .apply { if (contents.written > 0) put("written", contents.written) }
+        .apply { if (contents.keyCheck.isNotEmpty()) put("keyCheck", contents.keyCheck) }
+        .apply { if (contents.passwordVersion > 0) put("passwordVersion", contents.passwordVersion) }
         .toString()
 
     /** @throws JSONException if [text] isn't the vault's JSON. */
@@ -47,6 +54,8 @@ object ItemJson {
             generation = o.optLong("generation", 0).coerceAtLeast(0),
             writer = o.optString("writer").take(80),
             written = o.optLong("written", 0).coerceAtLeast(0),
+            keyCheck = o.optString("keyCheck").take(64),
+            passwordVersion = o.optLong("passwordVersion", 0).coerceAtLeast(0),
         )
     }
 

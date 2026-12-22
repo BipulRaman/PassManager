@@ -165,6 +165,61 @@ class VaultTest {
     }
 
     @Test
+    fun `a forgotten master password is reset with the fingerprint copy of the vault key, which keeps working`() = runBlocking {
+        val dir = temp.newFolder()
+        val vault = newVault(dir)
+        vault.create("forgotten-master")
+        vault.save(Item(id = "kept", type = ItemType.NOTE, name = "Kept"))
+        val fingerprintKey = vault.vaultKey()!!
+        val generation = vault.contents!!.generation
+        vault.lock()
+
+        // From the lock screen: a key that isn't this vault's resets nothing; the right one sets the password and unlocks.
+        assertFalse(vault.resetPassword(ByteArray(32) { 7 }, "new-master"))
+        assertFalse(vault.isUnlocked)
+        assertTrue(vault.resetPassword(fingerprintKey, "new-master"))
+        assertTrue(vault.isUnlocked)
+        assertEquals(listOf("kept"), vault.contents!!.items.map { it.id })
+        assertTrue(vault.contents!!.generation > generation)
+        assertTrue(vault.vaultKey()!!.contentEquals(fingerprintKey))
+
+        val reloaded = newVault(dir)
+        reloaded.load()
+        assertEquals(UnlockResult.WRONG_PASSWORD, reloaded.unlock("forgotten-master"))
+        assertEquals(UnlockResult.OK, reloaded.unlock("new-master"))
+        reloaded.lock()
+        assertEquals(UnlockResult.OK, reloaded.unlockWithKey(fingerprintKey))
+
+        // While unlocked (Settings): the vault stays open with the same key.
+        assertTrue(reloaded.resetPassword(fingerprintKey, "third-master"))
+        assertTrue(reloaded.isUnlocked)
+        reloaded.lock()
+        assertEquals(UnlockResult.WRONG_PASSWORD, reloaded.unlock("new-master"))
+        assertEquals(UnlockResult.OK, reloaded.unlock("third-master"))
+    }
+
+    @Test
+    fun `a synced master password is taken only while this vault's own is unchanged and around its current key`() = runBlocking {
+        val vault = newVault()
+        vault.create("first")
+        val first = VaultFile.parse(vault.fileBytes()!!)
+        assertTrue(vault.resetPassword(vault.vaultKey()!!, "second"))
+        assertEquals(1L, vault.contents!!.passwordVersion)
+        val second = VaultFile.parse(vault.fileBytes()!!)
+
+        // Expecting the first password, but it's the second now: nothing is taken.
+        assertFalse(vault.applySync(first, expect = first) { it })
+        assertTrue(VaultFile.parse(vault.fileBytes()!!).sameKeyAs(second))
+
+        // A file sealing a vault key this vault no longer has (its password was changed since): nothing is taken.
+        assertTrue(vault.changePassword("second", "third"))
+        assertEquals(2L, vault.contents!!.passwordVersion)
+        assertFalse(vault.applySync(second) { it })
+        vault.lock()
+        assertEquals(UnlockResult.OK, vault.unlock("third"))
+    }
+
+    @Test
     fun `a login combining a password, 2FA code and passkey is always stored as separate entries`() = runBlocking {
         val vault = newVault()
         vault.create("master-pass")

@@ -45,6 +45,11 @@ sealed interface Screen {
         override val key = "password"
     }
 
+    /** A forgotten master password, reset with the screen lock and a fingerprint (from Change master password). */
+    data object ResetPassword : Screen {
+        override val key = "password-reset"
+    }
+
     data object About : Screen {
         override val key = "about"
     }
